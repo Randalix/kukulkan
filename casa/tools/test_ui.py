@@ -123,7 +123,7 @@ try:
         p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.5)
         # Unwichtig: Zeile fällt aus „Wichtig“, bleibt im Posteingang, Assistent schlägt Regel vor
         z = p.locator('.zeile').nth(1); utid = z.get_attribute('data-thread'); n0 = p.locator('.zeile').count()
-        z.hover(); z.locator('.aktionen button:text-is("Sortieren")').click()
+        z.hover(); z.locator('.aktionen button[aria-label="Sortieren"]').click()
         p.wait_for_selector('#karte-regel', timeout=10000)
         ut = nm('search', '--exclude=false', '--output=tags', f'thread:{utid}').split()
         ok('unwichtig' in ut and 'inbox' in ut, f'Unwichtig: +unwichtig, bleibt im Posteingang ({ut})')
@@ -145,7 +145,11 @@ try:
             t0 = time.time(); p.locator('.zeile').nth(i).hover()
             p.wait_for_function("t => document.querySelector('#vorschau h3')?.textContent === t", arg=ziel, timeout=5000)
             zeiten.append(round((time.time() - t0) * 1000))
-        ok(max(zeiten) < 150, f'Vorschau wechselt beim Überfahren sofort ({zeiten} ms, inkl. Playwright)')
+        ok(min(zeiten[1:]) >= 110 and max(zeiten) < 350, f'Vorschau wechselt nach kurzem Verweilen ({zeiten} ms, Delay 120 ms + Playwright)')
+        # schnelles Drüberfahren (< Delay) wechselt nicht
+        vorher_h3 = p.locator('#vorschau h3').inner_text()
+        p.locator('.zeile').nth(4).hover(); time.sleep(0.04); p.locator('.zeile').nth(1).hover(); time.sleep(0.4)
+        ok(p.locator('#vorschau h3').inner_text() in (vorher_h3, p.locator('.thr .betreff').nth(1).inner_text()) and p.locator('#vorschau h3').inner_text() != p.locator('.thr .betreff').nth(4).inner_text(), 'Drüberfahren ohne Verweilen wechselt nicht')
         ok(p.locator('#vorschau .htmlrahmen, #vorschau .text').count() == 1, 'Vorschau zeigt den Inhalt')
         if bilder: time.sleep(0.6); p.screenshot(path=str(bilder / 'breit-vorschau.png'))
         p.mouse.move(5, 5); time.sleep(0.3)
@@ -282,7 +286,7 @@ try:
         n0 = p.locator('.zeile').count()
         z = p.locator('.zeile').first; tid = z.get_attribute('data-thread')
         z.hover(); ok(z.locator('.aktionen').is_visible(), 'Zeilen-Aktionen beim Überfahren')
-        z.locator('.aktionen button:text-is("Archiv")').click(); p.wait_for_selector('#toast.offen')
+        z.locator('.aktionen button[aria-label="Archiv"]').click(); p.wait_for_selector('#toast.offen')
         ok(nm('count', f'thread:{tid} and tag:inbox') == '0\n', 'Archiv nimmt Thread aus der Inbox')
         ok(p.locator(f'.zeile[data-thread="{tid}"]').count() == 0 and p.locator('.zeile').count() == n0 - 1, 'Zeile verschwindet lokal')
         if bilder: p.screenshot(path=str(bilder / 'breit-rueckgaengig.png'))
@@ -319,7 +323,7 @@ try:
         p.fill('#suche', 'tag:spam'); p.press('#suche', 'Enter'); p.wait_for_selector(f'.zeile[data-thread="{tid}"]')
         p.keyboard.press('Escape'); p.keyboard.press('Escape')   # Suchfeld verlassen, zurück zur Übersicht
         z = p.locator(f'.zeile[data-thread="{tid}"]'); z.hover()
-        z.locator('.aktionen button:text-is("Kein Spam")').click(); p.wait_for_selector('#toast.offen')
+        z.locator('.aktionen button[aria-label="Kein Spam"]').click(); p.wait_for_selector('#toast.offen')
         tags = nm('search', '--exclude=false', '--output=tags', f'thread:{tid}').split()
         ok('spam' not in tags and 'inbox' in tags, f'Kein Spam holt zurück ({tags})')
         # Assistent auf-/zuklappen, Zustand bleibt
@@ -341,6 +345,19 @@ try:
         ok(max(p.locator('.zeile').nth(i).bounding_box()['height'] for i in range(3)) <= 40, 'Mittel: Zeilen einzeilig')
         p.locator('.thr .wer').first.click(); p.wait_for_selector('.msg[open]')   # Hover-Leiste liegt rechts über dem Betreff
         ok(p.locator('#mail').is_visible() and p.locator('#liste').bounding_box()['width'] < 420, 'Mittel: Lese-Modus Liste + Mail')
+        # Lese-Modus: Zeilen-Knöpfe als Symbole oben rechts, Betreff bleibt klickbar
+        z = p.locator('.zeile').nth(2); z.hover(); time.sleep(0.2)
+        ak, bt = z.locator('.aktionen').bounding_box(), z.locator('.betreff').bounding_box()
+        ok(z.locator('.aktionen').is_visible() and ak['width'] < 150 and ak['y'] + ak['height'] <= bt['y'] + 2, f'Lese-Modus: Symbol-Knöpfe oben rechts ({ak["width"]:.0f}px)')
+        stid = z.get_attribute('data-thread')
+        z.locator('.aktionen button[aria-label="Sortieren"]').click(); p.wait_for_selector('#toast.offen:has-text("sortiert")', timeout=5000)
+        ok('unwichtig' in nm('search', '--exclude=false', '--output=tags', f'thread:{stid}').split(), 'Lese-Modus: Sortieren an der Zeile')
+        p.locator('#toast button:has-text("Rückgängig")').click(); time.sleep(0.5)
+        ok(p.locator('#ki').evaluate('e => e.getBoundingClientRect().left < innerWidth'), 'Mittel: Sortieren öffnet den Assistenten als Schublade')
+        p.click('#ki-zu'); time.sleep(0.3)
+        if bilder: z = p.locator('.zeile').nth(3); z.hover(); time.sleep(0.2); p.screenshot(path=str(bilder / 'mittel-lesen-knoepfe.png'))
+        p.locator('.thr .betreff').nth(3).click(); p.wait_for_selector('.msg[open]'); time.sleep(0.3)
+        ok(p.locator('.thr[aria-current="true"]').get_attribute('data-thread') == p.locator('.zeile').nth(3).get_attribute('data-thread'), 'Lese-Modus: Klick auf den Betreff öffnet, löst keine Aktion aus')
         if bilder: p.click('#ki-auf'); time.sleep(0.5); p.screenshot(path=str(bilder / 'mittel-schublade.png'))
 
         print('Handy (412×900)')

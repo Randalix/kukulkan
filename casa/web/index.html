@@ -77,7 +77,14 @@
   /* Aktionen je Zeile (beim Überfahren) */
   .zeile .aktionen { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: none; gap: 4px; padding: 3px; border-radius: 10px; background: var(--karte); box-shadow: 0 1px 6px var(--schatten); }
   /* nur in der breiten Übersicht; in der schmalen Lese-Liste lägen sie über dem Klickziel */
-  @media (hover: hover) and (min-width: 761px) { body[data-modus="uebersicht"] .zeile:hover .aktionen, body[data-modus="uebersicht"] .zeile:focus-within .aktionen { display: flex; } }
+  @media (hover: hover) and (min-width: 761px) {
+    .zeile:hover .aktionen, .zeile:focus-within .aktionen { display: flex; }
+    /* Lese-Modus: schmale Liste → kleine Symbol-Knöpfe oben rechts (über Datum/Pillen, nicht über dem Betreff) */
+    body[data-modus="lesen"] .zeile .aktionen { top: 4px; transform: none; padding: 2px; gap: 2px; }
+    body[data-modus="lesen"] .aktionen button { padding: 1px 6px; font-size: 13px; line-height: 1.3; }
+    body[data-modus="lesen"] .aktionen button .txt { display: none; }
+    body[data-modus="lesen"] .aktionen button::before { content: attr(data-ic); }
+  }
   .aktionen button { border: 1px solid var(--linie); background: var(--karte); border-radius: 8px; padding: 2px 7px; font-size: 12px; white-space: nowrap; }
   .aktionen button:hover { border-color: var(--akzent); color: var(--akzent); }
   /* Vorschau beim Überfahren des Betreffs (nur Übersicht, nur mit Maus) */
@@ -533,7 +540,8 @@ function threadZeile(t) {
   const tid = t.thread_id, neu = t.tags.includes('unread');
   const tags = t.tags.filter(x => !VERSTECKT.has(x) && !x.startsWith('grp:') && !x.startsWith('due:')).slice(0, 4);
   const gewaehlt = zustand.auswahl.has(tid);
-  const knopf = (txt, a, title) => el('button', { type: 'button', title, onclick: e => { e.stopPropagation(); aktion([tid], a); } }, txt);
+  const IC = { archiv: '✓', gelesen: '●', ungelesen: '○', unwichtig: '↓', spam: '⚠', kein_spam: '↩' };
+  const knopf = (txt, a, title) => el('button', { type: 'button', title, 'aria-label': txt, 'data-ic': IC[a] || '', onclick: e => { e.stopPropagation(); aktion([tid], a); } }, el('span', { class: 'txt' }, txt));
   const li = el('li', { class: 'zeile' + (gewaehlt ? ' gewaehlt' : '') + (tid === zustand.cursor ? ' cursor' : ''), 'data-thread': tid },
     el('input', { type: 'checkbox', class: 'wahl', 'aria-label': 'Auswählen', checked: gewaehlt, onclick: e => { if (e.shiftKey && zustand.cursor) { e.preventDefault(); bereich(zustand.cursor, tid); } }, onchange: e => waehle(tid, e.target.checked) }),
     el('button', { class: 'thr' + (neu ? ' neu' : ''), type: 'button', 'data-thread': tid, 'aria-current': tid === zustand.thread, onclick: e => {
@@ -580,9 +588,13 @@ async function vorschauZeigen(tid) {
         liste.length > 1 ? `${liste.length} Nachrichten` : null].filter(Boolean).join(' · '))),
     el('div', { class: 'vinhalt' }, m.body['text/html'] ? htmlRahmen(m.notmuch_id) : el('div', { class: 'text' }, m.body['text/plain'] || '')));
 }
+const VORSCHAU_DELAY = 120;   // ms: kurz verweilen zeigt die Mail, Drüberfahren auf dem Weg zur Vorschau nicht (Joe 28.11.)
 function vorschauAn(el_, tid) {
-  // sofort beim Überfahren der Zeile (Joe: „so schnell wie möglich“); Daten meist schon vorgeladen
-  el_.addEventListener('mouseenter', () => { if (mitMaus.matches && vorschauAktiv()) vorschauZeigen(tid); });
+  el_.addEventListener('mouseenter', () => {
+    if (!mitMaus.matches || !vorschauAktiv()) return;
+    clearTimeout(vorschauUhr); vorschauUhr = setTimeout(() => vorschauZeigen(tid), VORSCHAU_DELAY);
+  });
+  el_.addEventListener('mouseleave', () => clearTimeout(vorschauUhr));
 }
 
 /* ---------- Auswahl, Cursor, Aktionen ---------- */
