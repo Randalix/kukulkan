@@ -121,6 +121,7 @@
   .msg .av { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--tag); color: var(--akzent2); font-weight: 700; align-self: center; }
   .msg .von { flex: 1; min-width: 0; }
   .msg .von b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg .von .adr { font-weight: 400; color: var(--leise); font-size: 13px; }
   .msg .von small { color: var(--leise); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .msg[open] .von small.vorschau { display: none; }
   .msg:not([open]) .von small.an { display: none; }
@@ -138,6 +139,16 @@
   .platzhalter svg { width: 56px; height: 56px; stroke: var(--linie); fill: none; stroke-width: 1.5; }
 
   /* Schreiben */
+  /* Antwort-Blase unten in der Mail-Spalte: zu = eine Zeile, offen = kleiner Dialog */
+  .antwort { flex: none; margin: 6px 12px 12px; padding: 4px 6px 4px 16px; border: 1px solid var(--linie); border-radius: 24px; background: var(--karte); box-shadow: 0 4px 18px rgba(0,0,0,.08); transition: border-radius .15s, box-shadow .15s; }
+  .antwort[hidden] { display: none; }
+  .antwort.offen { border-radius: 16px; padding: 10px 10px 10px 14px; box-shadow: 0 8px 28px rgba(0,0,0,.14); border-color: var(--akzent); }
+  .antwort textarea { display: block; width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: inherit; font: 15px/1.45 var(--sans); padding: 8px 0; max-height: 45vh; }
+  .antwort:not(.offen) .antwort-kopf, .antwort:not(.offen) .antwort-leiste { display: none; }
+  .antwort-kopf { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--leise); }
+  .antwort-leiste { display: flex; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px solid var(--linie); }
+  .antwort-leiste .hinweis { flex: 1; font-size: 12px; color: var(--leise); }
+  .knopf.klein { padding: 2px 8px; min-height: 0; }
   .schreiben { padding: 12px; display: flex; flex-direction: column; gap: 8px; min-height: 100%; }
   .schreiben label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--leise); }
   .schreiben input, .schreiben textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); }
@@ -291,6 +302,16 @@
         <p>Links eine Unterhaltung wählen.</p>
       </div>
     </div>
+    <form class="antwort" id="antwort" hidden aria-label="Antworten">
+      <div class="antwort-kopf"><span id="antwort-an"></span><button class="knopf klein" type="button" id="antwort-gross" title="Großer Editor mit Cc, Betreff und Zitat">⤢</button></div>
+      <textarea id="antwort-text" rows="1" placeholder="Antworten …" aria-label="Antwort"></textarea>
+      <div class="antwort-leiste">
+        <button class="knopf" type="button" id="antwort-ki" title="Entwurf vom lokalen Modell">✦ Entwurf</button>
+        <span class="hinweis" id="antwort-hinweis"></span>
+        <button class="knopf" type="button" id="antwort-weg">Verwerfen</button>
+        <button class="knopf primaer" type="submit" id="antwort-senden">Senden</button>
+      </div>
+    </form>
   </section>
 
   <!-- Rechts: KI-Agent -->
@@ -396,6 +417,17 @@ $('#ki-klapp').addEventListener('click', () => kiEinklappen(true));
 $('#ki-schiene').addEventListener('click', () => kiEinklappen(false));
 
 /* ---------- Hilfen ---------- */
+function adresse(addr) {
+  if (!addr) return '';
+  const m = addr.match(/<([^>]+)>/);
+  return (m ? m[1] : addr).trim();
+}
+// „Name <adresse>“ bzw. nur die Adresse, wenn kein Name da ist (Joe: volle Adresse im Kopf)
+function voll(addr) {
+  const a = adresse(addr), m = (addr || '').match(/^\s*"?([^"<]*?)"?\s*</);
+  const n = m && m[1].trim();
+  return n && n !== a ? `${n} <${a}>` : a;
+}
 function name(addr) {
   if (!addr) return '';
   const m = addr.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>/);
@@ -534,7 +566,7 @@ async function vorschauZeigen(tid) {
   const datum = new Date(m.date);
   box.replaceChildren(
     el('div', { class: 'vkopf', title: 'Ganzen Verlauf öffnen', onclick: () => oeffne(tid) }, el('h3', {}, m.subject || '(kein Betreff)'),
-      el('small', {}, [name(m.from) || m.from, isNaN(datum) ? m.date : datum.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }),
+      el('small', {}, [voll(m.from), isNaN(datum) ? m.date : datum.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }),
         liste.length > 1 ? `${liste.length} Nachrichten` : null].filter(Boolean).join(' · '))),
     el('div', { class: 'vinhalt' }, m.body['text/html'] ? htmlRahmen(m.notmuch_id) : el('div', { class: 'text' }, m.body['text/plain'] || '')));
 }
@@ -732,7 +764,7 @@ async function oeffneJetzt(tid, push = true) {
   setCursor(tid);
   for (const b of document.querySelectorAll('.thr')) b.setAttribute('aria-current', b.dataset.thread === tid);
   const box = $('#mail-scroll');
-  box.replaceChildren(el('div', { class: 'leer' }, 'Lade …'));
+  box.replaceChildren(el('div', { class: 'leer' }, 'Lade …')); $('#antwort').hidden = true;
   ansicht('mail', push);
   try {
     const msgs = zustand.msgs = await ladeThread(tid);
@@ -743,7 +775,7 @@ async function oeffneJetzt(tid, push = true) {
     box.replaceChildren(...liste.map((m, i) => nachricht(m, i === liste.length - 1 || m.tags.includes('unread'))));
     box.querySelector('.msg[open]:last-of-type')?.scrollIntoView({ block: 'start' });
     if (liste.length === 1) box.scrollTop = 0;
-    kiKontext(); katWahlSetzen();
+    kiKontext(); katWahlSetzen(); antwortZeigen();
     const istSpam = msgs.some(m => m.tags.includes('spam'));
     $('#spam-knopf').querySelector('.txt').textContent = istSpam ? 'Kein Spam' : 'Spam';
     $('#spam-knopf').dataset.aktion = istSpam ? 'kein_spam' : 'spam';
@@ -777,12 +809,12 @@ function htmlRahmen(mid) {
 }
 function nachricht(m, offen) {
   const mid = m.notmuch_id;
-  const an = [...(m.to || []), ...(m.cc || [])].map(name).join(', ');
+  const an = [...(m.to || []), ...(m.cc || [])].map(voll).join(', ');
   const vorschau = (m.body['text/plain'] || '').replace(/\s+/g, ' ').slice(0, 120);
   const inhalt = el('div', { class: 'inhalt' });
   const d = el('details', { class: 'msg', open: offen, 'data-message': mid },
     el('summary', {}, el('span', { class: 'av', 'aria-hidden': 'true' }, initial(m.from)),
-      el('span', { class: 'von' }, el('b', {}, name(m.from) || m.from), el('small', { class: 'an' }, 'an ' + (an || '—')), el('small', { class: 'vorschau' }, vorschau)),
+      el('span', { class: 'von' }, el('b', { title: voll(m.from) }, name(m.from) || adresse(m.from), el('span', { class: 'adr' }, ' <' + adresse(m.from) + '>')), el('small', { class: 'an', title: an }, 'an ' + (an || '—')), el('small', { class: 'vorschau' }, vorschau)),
       el('span', { class: 'datum' }, new Date(m.date).toString() !== 'Invalid Date' ? new Date(m.date).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : m.date)),
     inhalt);
   let gebaut = false;
@@ -812,7 +844,7 @@ function schreiben(basis) {
   const re = basis ? (/^re:/i.test(basis.subject || '') ? basis.subject : 'Re: ' + (basis.subject || '')) : '';
   const zitat = basis ? '\n\n' + (name(basis.from) || basis.from) + ' schrieb:\n' + (basis.body['text/plain'] || '').split('\n').map(z => '> ' + z).join('\n') : '';
   $('#mail-titel').textContent = basis ? re : 'Neue Mail';
-  $('#mail-aktionen').hidden = true;
+  $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
   const gesperrt = zustand.meta?.nurLesen !== false;
   $('#mail-scroll').replaceChildren(el('form', { class: 'schreiben', id: 'schreiben', onsubmit: e => e.preventDefault() },
     el('label', {}, 'An', el('input', { name: 'to', type: 'text', value: basis ? (basis.reply_to?.[0] || basis.from) : '', autocomplete: 'off' })),
@@ -827,12 +859,59 @@ function schreiben(basis) {
   ansicht('mail');
   $('#schreiben textarea').setSelectionRange(0, 0);
 }
+/* Antwort-Blase: Entwurf je Unterhaltung (im Speicher), Strg+Enter sendet, Esc klappt zu */
+const entwuerfe = new Map();
+const letzteMail = () => { const l = zustand.msgs.filter(m => !m.tags.includes('deleted')); return l[l.length - 1]; };
+function antwortHoehe() { const t = $('#antwort-text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, innerHeight * 0.45) + 'px'; }
+function antwortZeigen() {
+  const f = $('#antwort'), m = zustand.thread && !zustand.schreiben ? letzteMail() : null;
+  f.hidden = !m; if (!m) return;
+  const an = m.reply_to?.[0] || m.from;
+  $('#antwort-an').textContent = 'An ' + voll(an);
+  $('#antwort-text').placeholder = `${name(an) || an} antworten …`;
+  $('#antwort-text').value = entwuerfe.get(zustand.thread) || '';
+  const gesperrt = zustand.meta?.nurLesen !== false;
+  $('#antwort-senden').disabled = gesperrt;
+  $('#antwort-hinweis').textContent = gesperrt ? 'Senden aus – Entwurf bleibt hier' : 'Strg+Enter sendet';
+  f.classList.toggle('offen', !!$('#antwort-text').value); antwortHoehe();
+}
+function antwortZu(leeren = false) {
+  if (leeren) { entwuerfe.delete(zustand.thread); $('#antwort-text').value = ''; }
+  if (!$('#antwort-text').value) $('#antwort').classList.remove('offen');
+  antwortHoehe();
+}
+$('#antwort-text').addEventListener('focus', () => $('#antwort').classList.add('offen'));
+$('#antwort-text').addEventListener('input', e => { entwuerfe.set(zustand.thread, e.target.value); antwortHoehe(); });
+$('#antwort-text').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); e.target.blur(); antwortZu(); }
+  else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#antwort').requestSubmit(); }
+});
+$('#antwort').addEventListener('focusout', e => { if (!$('#antwort').contains(e.relatedTarget)) setTimeout(() => { if (!$('#antwort').contains(document.activeElement)) antwortZu(); }, 0); });
+$('#antwort-weg').addEventListener('click', () => antwortZu(true));
+$('#antwort-gross').addEventListener('click', () => { const text = $('#antwort-text').value, m = letzteMail(); if (!m) return; schreiben(m); const t = $('#schreiben textarea'); t.value = text + t.value; t.focus(); t.setSelectionRange(text.length, text.length); });
+$('#antwort').addEventListener('submit', e => { e.preventDefault(); if ($('#antwort-senden').disabled) { $('#antwort-hinweis').textContent = 'Senden ist im Nur-Lesen-Modus aus'; return; } });
+$('#antwort-ki').addEventListener('click', async () => {
+  const t = $('#antwort-text'), knopf = $('#antwort-ki'), tid = zustand.thread;
+  if (knopf.disabled || !tid) return;
+  knopf.disabled = true; const vorher = $('#antwort-hinweis').textContent; $('#antwort-hinweis').textContent = 'Modell schreibt … (erste Anfrage bis ~1 min)';
+  try {
+    const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ thread: tid, verlauf: [{ role: 'user', content:
+      'Entwirf eine kurze Antwort auf die letzte Mail dieser Unterhaltung, in ihrer Sprache und im Ton von Johannes. Gib nur den Antworttext aus – ohne Betreff, ohne Erklärung, ohne Zitat.' + (t.value.trim() ? '\nStichpunkte von Johannes: ' + t.value.trim() : '') }] }) });
+    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    const leser = r.body.getReader(), dec = new TextDecoder(); let text = '';
+    for (;;) { const { done, value } = await leser.read(); if (done) break; text += dec.decode(value, { stream: true }); if (zustand.thread === tid) { t.value = text; $('#antwort').classList.add('offen'); antwortHoehe(); } }
+    entwuerfe.set(tid, text.trim());
+    if (zustand.thread === tid) { t.value = text.trim(); $('#antwort').classList.add('offen'); antwortHoehe(); t.focus(); }
+    $('#antwort-hinweis').textContent = vorher;
+  } catch (e) { $('#antwort-hinweis').textContent = 'Entwurf fehlgeschlagen: ' + e.message; }
+  finally { knopf.disabled = false; }
+});
 function leer() {
-  zustand.thread = null; $('#mail-titel').textContent = 'Keine Mail gewählt'; $('#mail-aktionen').hidden = true;
+  zustand.thread = null; $('#mail-titel').textContent = 'Keine Mail gewählt'; $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
   $('#mail-scroll').replaceChildren($('#platzhalter') || el('div', { class: 'platzhalter' }, 'Links eine Unterhaltung wählen.'));
 }
 $('#neu').addEventListener('click', () => schreiben(null));
-$('#antworten').addEventListener('click', () => { const l = zustand.msgs.filter(m => !m.tags.includes('deleted')); if (l.length) schreiben(l[l.length - 1]); });
+$('#antworten').addEventListener('click', () => { if (!$('#antwort').hidden) $('#antwort-text').focus(); else { const m = letzteMail(); if (m) schreiben(m); } });
 $('#archivieren').addEventListener('click', () => aktion([zustand.thread], 'archiv'));
 $('#spam-knopf').addEventListener('click', e => aktion([zustand.thread], e.currentTarget.dataset.aktion || 'spam'));
 
@@ -1016,7 +1095,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'U') { aktion(ziel, 'ungelesen'); }
   else if (e.key === 'Escape') { if (zustand.auswahl.size) auswahlLeeren(); else if (!schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); }
   else if (e.key === '/') { e.preventDefault(); $('#suche').focus(); $('#suche').select(); }
-  else if (e.key === 'r' && zustand.thread) { $('#antworten').click(); }
+  else if (e.key === 'r' && zustand.thread && !$('#antwort').hidden) { e.preventDefault(); $('#antwort-text').focus(); }
   else if (e.key === 's') { e.preventDefault(); sortieren(); }
   else if (e.key === 'a') { e.preventDefault(); kiOeffnen(); $('#ki-text').focus(); }
 });
