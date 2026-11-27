@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=3">
 <script src="https://casapicante.duckdns.org/casa.js?v=3" defer></script>
 <style>
-  :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: 340px; --spalte-r: 360px; --unten: 0px; }
+  :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: clamp(270px, 21vw, 340px); --spalte-r: clamp(400px, 34vw, 680px); --unten: 0px; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 15px/1.45 var(--sans); display: flex; flex-direction: column; overflow: hidden; }
@@ -80,23 +80,39 @@
   .platzhalter svg { width: 56px; height: 56px; stroke: var(--linie); fill: none; stroke-width: 1.5; }
 
   /* Schreiben */
-  .schreiben { padding: 12px; display: grid; gap: 8px; }
+  .schreiben { padding: 12px; display: flex; flex-direction: column; gap: 8px; min-height: 100%; }
   .schreiben label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--leise); }
   .schreiben input, .schreiben textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); }
-  .schreiben textarea { min-height: 260px; resize: vertical; font: 15px/1.45 var(--sans); }
+  .schreiben textarea { flex: 1; min-height: 260px; resize: none; font: 15px/1.45 var(--sans); }
   .schreiben .hinweis { font-size: 12px; color: var(--leise); }
 
   /* Rechts: KI */
   .ki-kontext { flex: none; padding: 8px 12px; border-bottom: 1px solid var(--rand); font-size: 13px; color: var(--leise); display: flex; gap: 6px; align-items: center; min-height: 38px; }
   .ki-kontext .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ki-verlauf { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-  .blase { max-width: 92%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+  .blase { max-width: 100%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.45; }
   .blase.ich { align-self: flex-end; background: var(--akzent); color: var(--akzent-text); border-bottom-right-radius: 4px; }
   .blase.ki { align-self: flex-start; background: var(--karte); border: 1px solid var(--linie); border-bottom-left-radius: 4px; }
   .blase.sys { align-self: center; background: transparent; color: var(--leise); font-size: 12px; text-align: center; }
   .ki-schnell { flex: none; display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px 0; }
   .ki-eingabe { flex: none; display: flex; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); }
-  .ki-eingabe textarea { flex: 1; min-height: 42px; max-height: 140px; resize: none; padding: 9px 10px; border: 1px solid var(--linie); border-radius: 12px; background: var(--karte); }
+  .ki-karte { align-self: stretch; background: var(--karte); border: 1px solid var(--linie); border-radius: 14px; padding: 10px 12px; font-size: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .ki-karte h3 { margin: 0; font-size: 14px; }
+  .ki-karte .zeilen { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow: auto; }
+  .ki-karte .vz { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; font-size: 13px; }
+  .ki-karte .vz span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ki-karte select, .ki-karte input[type=text] { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--linie); border-radius: 8px; background: var(--grund, transparent); color: inherit; min-width: 0; }
+  .ki-karte input[type=text] { width: 100%; font-family: var(--mono, monospace); }
+  .ki-karte .leise { color: var(--leise); font-size: 12px; }
+  .ki-karte .reihe { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .ki-karte > label { display: flex; flex-direction: column; gap: 2px; }
+  .ki-karte .reihe > label { flex: 1 1 160px; display: flex; flex-direction: column; gap: 2px; }
+  .ki-karte .reihe > label.haken { flex: 0 1 auto; flex-direction: row; align-items: center; }
+  .ki-karte .zeilen { max-height: 60vh; }
+  .ki-modell { font-size: 11px; color: var(--leise); font-weight: normal; }
+  #kategorien { padding-top: 0; }
+  #kat-wahl { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); color: inherit; }
+  .ki-eingabe textarea { flex: 1; min-height: 64px; max-height: 45vh; font-size: 15px; resize: none; padding: 9px 10px; border: 1px solid var(--linie); border-radius: 12px; background: var(--karte); }
 
   /* Untere Reiter (nur schmal) */
   #reiter { display: none; }
@@ -104,7 +120,7 @@
   /* Mittel: Liste + Mail, KI als Schublade */
   @media (max-width: 1180px) {
     #app { grid-template-columns: var(--spalte-l) minmax(0, 1fr); }
-    #ki { position: fixed; right: 0; top: 0; bottom: 0; width: min(400px, 92vw); z-index: 60; box-shadow: -8px 0 24px var(--schatten); transform: translateX(105%); transition: transform .2s ease; border-left: 1px solid var(--rand); }
+    #ki { position: fixed; right: 0; top: 0; bottom: 0; width: min(600px, 94vw); z-index: 60; box-shadow: -8px 0 24px var(--schatten); transform: translateX(105%); transition: transform .2s ease; border-left: 1px solid var(--rand); }
     body.ki-offen #ki { transform: none; }
     .nur-breit { display: none !important; }
   }
@@ -146,6 +162,7 @@
       <button class="knopf" id="neu" type="button" title="Neue Mail">✎</button>
     </div>
     <div class="chips" id="suchen" role="toolbar" aria-label="Gespeicherte Suchen"></div>
+    <div class="chips" id="kategorien" role="toolbar" aria-label="Kategorien im Posteingang"></div>
     <div class="tags" id="tags" aria-label="Tags"></div>
     <div class="scroll" id="liste-scroll">
       <ul class="liste" id="threads"></ul>
@@ -158,6 +175,7 @@
       <button class="knopf zurueck-liste" type="button" data-ansicht="liste" aria-label="Zur Liste">‹</button>
       <h2 id="mail-titel">Keine Mail gewählt</h2>
       <div class="mailkopf-aktionen" id="mail-aktionen" hidden>
+        <select id="kat-wahl" aria-label="Kategorie dieser Unterhaltung"><option value="">Kategorie …</option></select>
         <button class="knopf" type="button" id="antworten">Antworten</button>
         <button class="knopf nur-breit" type="button" id="archivieren" title="Aus dem Posteingang nehmen">Archiv</button>
       </div>
@@ -173,20 +191,23 @@
   <!-- Rechts: KI-Agent -->
   <aside class="spalte" id="ki" aria-label="Assistent">
     <div class="kopf">
-      <h2>✦ Assistent</h2>
+      <h2>✦ Assistent <span class="ki-modell" id="ki-modell">lokal</span></h2>
       <button class="knopf nur-schmal-mittel" type="button" id="ki-zu" aria-label="Assistent schließen">✕</button>
     </div>
     <div class="ki-kontext" id="ki-kontext">Kein Kontext</div>
     <div class="scroll"><div class="ki-verlauf" id="ki-verlauf">
-      <div class="blase sys">Der Assistent ist noch nicht verbunden (Anbindung über Codeman folgt). Er wird Mails lesen und Entwürfe vorschlagen, aber nie selbst senden oder löschen.</div>
+      <div class="blase sys">Läuft auf deinem lokalen Modell, die Mails verlassen das Haus nicht. Er schlägt Kategorien und Regeln vor; angewendet wird erst, wenn du klickst. Senden oder löschen kann er nicht. Die erste Frage kann ~1 Minute dauern (Hufflepuff wacht auf).</div>
     </div></div>
     <div class="ki-schnell" id="ki-schnell">
+      <button class="chip" type="button" id="ki-sortieren" title="Liste links in Kategorien einsortieren">Sortieren</button>
+      <button class="chip" type="button" id="ki-regel" title="Regel für Mails wie die geöffnete">Regel</button>
+      <button class="chip" type="button" id="ki-regeln">Regeln</button>
       <button class="chip" type="button" data-prompt="Fasse diese Unterhaltung kurz zusammen.">Zusammenfassen</button>
       <button class="chip" type="button" data-prompt="Entwirf eine kurze Antwort.">Antwort entwerfen</button>
       <button class="chip" type="button" data-prompt="Was ist hier zu tun, bis wann?">Was ist zu tun?</button>
     </div>
     <form class="ki-eingabe" id="ki-form">
-      <textarea id="ki-text" rows="1" placeholder="Frag zu deinen Mails …" aria-label="Nachricht an den Assistenten"></textarea>
+      <textarea id="ki-text" rows="1" placeholder="Frag oder: „Regel: alles von X in Newsletter“" aria-label="Nachricht an den Assistenten"></textarea>
       <button class="knopf primaer" type="submit">Senden</button>
     </form>
   </aside>
@@ -212,16 +233,22 @@ const el = (tag, attrs = {}, ...kids) => {
   return e;
 };
 const SEITE = 150;               // Threads pro Seite in der Liste
-const VERSTECKT = new Set(['inbox', 'unread', 'new', 'attachment', 'replied', 'passed', 'signed', 'encrypted']);
+const VERSTECKT = new Set(['inbox', 'unread', 'new', 'geregelt', 'attachment', 'replied', 'passed', 'signed', 'encrypted']);
 const zustand = { query: 'tag:inbox', threads: [], gezeigt: 0, thread: null, msgs: [], meta: null, schreiben: null };
 
 async function api(pfad) {
   const r = await fetch(pfad, { headers: { 'Accept': 'application/json' } });
   if (!r.ok) {
-    let t = ''; try { t = (await r.json()).error || ''; } catch { }
+    let t = ''; try { const j = await r.json(); t = j.fehler || j.error || ''; } catch { }
     throw new Error(t || `${r.status} ${r.statusText}`);
   }
   return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
+}
+// Schreibende eigene Endpunkte: JSON + X-Casa (CSRF-Schutz im Server)
+async function post(pfad, daten, methode = 'POST') {
+  const r = await fetch(pfad, { method: methode, headers: { 'Content-Type': 'application/json', 'X-Casa': '1', 'Accept': 'application/json' }, body: JSON.stringify(daten || {}) });
+  if (!r.ok) { let t = ''; try { const j = await r.json(); t = j.fehler || j.error || j.description || ''; } catch { } throw new Error(t || `${r.status} ${r.statusText}`); }
+  return r.json();
 }
 
 /* ---------- Ansicht (Handy: eine Spalte, Reiter unten) ---------- */
@@ -266,6 +293,10 @@ async function ladeMeta() {
     const box = $('#suchen'); box.replaceChildren();
     for (const s of m.suchen) box.append(el('button', { class: 'chip', type: 'button', 'data-query': s.query, 'aria-pressed': s.query === zustand.query, onclick: () => suche(s.query) },
       s.name, s.anzahl ? el('span', { class: 'n' }, s.anzahl) : null));
+    $('#ki-modell').textContent = 'lokal · ' + (m.modell || '').replace(/-dense$/, '');
+    $('#kategorien').replaceChildren(...m.kategorien.map(k => el('button', { class: 'chip', type: 'button', 'data-query': k.query, title: k.hilfe, 'aria-pressed': k.query === zustand.query, onclick: () => suche(k.query) },
+      k.name, k.anzahl ? el('span', { class: 'n' }, k.anzahl) : null)));
+    $('#kat-wahl').replaceChildren(el('option', { value: '' }, 'Kategorie …'), ...m.kategorien.map(k => el('option', { value: k.tag }, k.name)));
     if (m.tags.length) {
       box.append(el('button', { class: 'chip', type: 'button', id: 'tags-auf', 'aria-expanded': 'false', onclick: e => {
         const t = $('#tags'); const offen = t.classList.toggle('offen'); e.currentTarget.setAttribute('aria-expanded', offen);
@@ -275,7 +306,7 @@ async function ladeMeta() {
   } catch (e) { console.warn('meta', e); }
 }
 function markiereSuche() {
-  for (const c of document.querySelectorAll('#suchen .chip[data-query], #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
+  for (const c of document.querySelectorAll('#suchen .chip[data-query], #kategorien .chip, #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
 }
 async function suche(q) {
   zustand.query = q; $('#suche').value = q; markiereSuche();
@@ -328,7 +359,7 @@ async function oeffne(tid, push = true) {
     box.replaceChildren(...liste.map((m, i) => nachricht(m, i === liste.length - 1 || m.tags.includes('unread'))));
     box.querySelector('.msg[open]:last-of-type')?.scrollIntoView({ block: 'start' });
     if (liste.length === 1) box.scrollTop = 0;
-    kiKontext();
+    kiKontext(); katWahlSetzen();
   } catch (e) { box.replaceChildren(el('div', { class: 'fehler' }, 'Konnte nicht laden: ' + e.message)); }
 }
 function textMitZitaten(t) {
@@ -411,23 +442,164 @@ $('#neu').addEventListener('click', () => schreiben(null));
 $('#antworten').addEventListener('click', () => { const l = zustand.msgs.filter(m => !m.tags.includes('deleted')); if (l.length) schreiben(l[l.length - 1]); });
 $('#archivieren').addEventListener('click', () => kiSys('Archivieren ist im Nur-Lesen-Modus aus.'));
 
-/* ---------- Rechts: Assistent (Oberfläche, noch ohne Agent) ---------- */
+/* ---------- Rechts: Assistent (lokales Modell) ---------- */
+const katTags = () => (zustand.meta?.kategorien || []).map(k => k.tag);
+const katName = t => (zustand.meta?.kategorien || []).find(k => k.tag === t)?.name || t;
+function katVon(tags) { return katTags().find(t => tags.includes(t)) || ''; }
+function katWahlSetzen() { const t = zustand.threads.find(x => x.thread_id === zustand.thread); $('#kat-wahl').value = t ? katVon(t.tags) : katVon(zustand.msgs.flatMap(m => m.tags)); }
+// Kategorie lokal in der Liste nachziehen (ohne neu zu laden)
+function katLokal(tid, tag) {
+  const t = zustand.threads.find(x => x.thread_id === tid); if (!t) return;
+  t.tags = t.tags.filter(x => !katTags().includes(x)).concat(tag ? [tag] : []);
+  const alt = document.querySelector(`.thr[data-thread="${CSS.escape(tid)}"]`); alt?.parentElement.replaceWith(threadZeile(t));
+}
+async function katSetzen(zuordnung) {
+  const r = await post('/casa/api/kategorie', { zuordnung });
+  for (const [tid, tag] of Object.entries(zuordnung)) katLokal(tid, tag);
+  ladeMeta();
+  return r;
+}
+$('#kat-wahl').addEventListener('change', async e => {
+  const tag = e.target.value; if (!tag || !zustand.thread) return;
+  try { await katSetzen({ [zustand.thread]: tag }); kiSys(`Als ${katName(tag)} einsortiert.`); }
+  catch (x) { kiSys('Fehler: ' + x.message); katWahlSetzen(); }
+});
+
 function kiKontext() {
   const k = $('#ki-kontext');
   const m = zustand.msgs[0];
   k.replaceChildren(m ? el('span', { class: 'pill', title: 'Der Assistent bezieht sich auf diese Unterhaltung' }, '✉ ' + (m.subject || '(kein Betreff)')) : 'Kein Kontext');
 }
-function blase(art, text) { const v = $('#ki-verlauf'); v.append(el('div', { class: 'blase ' + art }, text)); v.parentElement.scrollTop = v.parentElement.scrollHeight; }
+function zeigeKi(node) { const v = $('#ki-verlauf'); v.append(node); v.parentElement.scrollTop = v.parentElement.scrollHeight; return node; }
+function blase(art, text) { return zeigeKi(el('div', { class: 'blase ' + art }, text)); }
 const kiSys = t => blase('sys', t);
-function kiFrage(text) {
-  if (!text.trim()) return;
-  blase('ich', text);
-  setTimeout(() => blase('ki', 'Noch nicht verbunden. Sobald die Codeman-Anbindung steht, antworte ich hier.'), 300);
+function kiOeffnen() { if (schmal.matches) ansicht('ki'); else if (matchMedia('(max-width: 1180px)').matches) kiSchublade(true); }
+function warte(text) { const b = blase('sys', text + ' …'); const t0 = Date.now(); const iv = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); b.textContent = `${text} … ${s} s${s > 8 ? ' (Modell wird ggf. geweckt)' : ''}`; }, 1000); return () => { clearInterval(iv); b.remove(); }; }
+
+// Sortieren: sichtbare Liste ohne Kategorie → Vorschläge → Übernehmen
+async function sortieren() {
+  kiOeffnen();
+  const offen = zustand.threads.slice(0, zustand.gezeigt).filter(t => !katVon(t.tags)).slice(0, 40);
+  if (!offen.length) { kiSys('Alles in der Liste hat schon eine Kategorie.'); return; }
+  const fertig = warte(`Sortiere ${offen.length} Unterhaltungen`);
+  let v;
+  try { v = (await post('/casa/api/kategorisieren', { threads: offen.map(t => t.thread_id) })).vorschlaege; }
+  catch (e) { fertig(); kiSys('Fehler: ' + e.message); return; }
+  fertig();
+  const optionen = sel => [el('option', { value: '' }, '–'), ...(zustand.meta.kategorien.map(k => el('option', { value: k.tag, selected: k.tag === sel }, k.name)))];
+  const zeilen = offen.map(t => {
+    const s = el('select', { 'aria-label': 'Kategorie' }, optionen(v[t.thread_id] || ''));
+    const h = el('input', { type: 'checkbox', checked: !!v[t.thread_id], 'aria-label': 'übernehmen' });
+    s.addEventListener('change', () => { h.checked = !!s.value; zaehle(); });
+    h.addEventListener('change', zaehle);
+    return { t, s, h, node: el('label', { class: 'vz', title: t.subject }, h, el('span', {}, `${t.authors.map(name).filter(Boolean)[0] || '—'} · ${t.subject}`), s) };
+  });
+  const knopf = el('button', { class: 'knopf primaer', type: 'button' }, 'Übernehmen');
+  function zaehle() { const n = zeilen.filter(z => z.h.checked && z.s.value).length; knopf.textContent = `Übernehmen (${n})`; knopf.disabled = !n; }
+  knopf.addEventListener('click', async () => {
+    const zu = Object.fromEntries(zeilen.filter(z => z.h.checked && z.s.value).map(z => [z.t.thread_id, z.s.value]));
+    knopf.disabled = true; knopf.textContent = 'Setze …';
+    try { const r = await katSetzen(zu); karte.replaceWith(el('div', { class: 'blase sys' }, `${Object.keys(zu).length} Unterhaltungen einsortiert (${r.nachrichten} Mails).`)); }
+    catch (e) { kiSys('Fehler: ' + e.message); zaehle(); }
+  });
+  const karte = zeigeKi(el('div', { class: 'ki-karte', id: 'karte-sortieren' }, el('h3', {}, `Vorschlag für ${offen.length} Unterhaltungen`),
+    el('div', { class: 'zeilen' }, zeilen.map(z => z.node)),
+    el('div', { class: 'reihe' }, knopf, el('button', { class: 'knopf', type: 'button', onclick: () => karte.remove() }, 'Verwerfen')),
+    el('div', { class: 'leise' }, 'Setzt nur das Kategorie-Tag. Der Posteingang bleibt, wie er ist.')));
+  zaehle();
+}
+
+// Regel: Vorschlag für die geöffnete Mail (optional mit Wunsch), prüfen, speichern
+async function regel(wunsch = '') {
+  kiOeffnen();
+  if (!zustand.thread) { kiSys('Erst links eine Mail öffnen, dann „Regel“.'); return; }
+  const fertig = warte('Entwerfe Regel');
+  let r;
+  try { r = await post('/casa/api/regel/vorschlag', { thread: zustand.thread, wunsch }); }
+  catch (e) { fertig(); kiSys('Regel-Vorschlag: ' + e.message); return; }
+  fertig();
+  regelKarte(r);
+}
+function regelKarte(r) {
+  const name_ = el('input', { type: 'text', value: r.name, 'aria-label': 'Name' });
+  const q = el('input', { type: 'text', value: r.query, 'aria-label': 'notmuch-Suche' });
+  const plus = el('input', { type: 'text', value: r.plus.join(' '), 'aria-label': 'Tags hinzufügen' });
+  const minus = el('input', { type: 'text', value: r.minus.join(' '), 'aria-label': 'Tags entfernen' });
+  const info = el('div', { class: 'leise' });
+  const anw = el('input', { type: 'checkbox', checked: true });
+  const anwText = el('span');
+  const speichern = el('button', { class: 'knopf primaer', type: 'button' }, 'Speichern');
+  const daten = () => ({ name: name_.value, query: q.value, plus: plus.value.split(/[\s,]+/).filter(Boolean), minus: minus.value.split(/[\s,]+/).filter(Boolean) });
+  function zeige(p) {
+    info.replaceChildren(`Trifft ${p.treffer} ${p.treffer === 1 ? 'Mail' : 'Mails'}`, ...(p.beispiele || []).map(b => el('div', {}, '· ' + b)));
+    anwText.textContent = ` auch auf die ${p.treffer} vorhandenen anwenden`;
+    speichern.disabled = false;
+  }
+  let timer;
+  for (const f of [q, plus, minus]) f.addEventListener('input', () => {
+    speichern.disabled = true; clearTimeout(timer);
+    timer = setTimeout(async () => { try { zeige(await post('/casa/api/regel/pruefen', daten())); } catch (e) { info.textContent = '⚠ ' + e.message; } }, 500);
+  });
+  speichern.addEventListener('click', async () => {
+    speichern.disabled = true; speichern.textContent = 'Speichere …';
+    try {
+      const a = await post('/casa/api/regel', { regel: daten(), anwenden: anw.checked });
+      karte.replaceWith(el('div', { class: 'blase sys' }, `Regel „${a.regel.name}“ gespeichert` + (anw.checked ? `, auf ${a.angewendet} Mails angewendet.` : '.') + ' Gilt ab jetzt für neue Mail.'));
+      await ladeMeta(); suche(zustand.query);
+    } catch (e) { info.textContent = '⚠ ' + e.message; speichern.disabled = false; speichern.textContent = 'Speichern'; }
+  });
+  const karte = zeigeKi(el('div', { class: 'ki-karte', id: 'karte-regel' }, el('h3', {}, 'Regel-Vorschlag'),
+    r.erklaerung ? el('div', {}, r.erklaerung) : null,
+    el('label', {}, el('span', { class: 'leise' }, 'Name'), name_),
+    el('label', {}, el('span', { class: 'leise' }, 'Wenn (notmuch-Suche)'), q),
+    el('div', { class: 'reihe' }, el('label', {}, el('span', { class: 'leise' }, '+ Tags '), plus), el('label', {}, el('span', { class: 'leise' }, '− Tags (inbox = archivieren) '), minus)),
+    info, el('div', { class: 'reihe' }, el('label', { class: 'haken' }, anw, anwText)),
+    el('div', { class: 'reihe' }, speichern, el('button', { class: 'knopf', type: 'button', onclick: () => karte.remove() }, 'Verwerfen'))));
+  zeige(r);
+}
+function regelListe() {
+  kiOeffnen();
+  const rs = zustand.meta?.regeln || [];
+  if (!rs.length) { kiSys('Noch keine Regeln. Mail öffnen → „Regel“.'); return; }
+  const karte = zeigeKi(el('div', { class: 'ki-karte' }, el('h3', {}, `Regeln (${rs.length})`),
+    el('div', { class: 'zeilen' }, rs.map(r => el('div', { class: 'vz' }, el('span', {}, r.aktiv === false ? '⏸' : '✓'),
+      el('span', { title: r.query }, `${r.name}: ${[...r.plus.map(t => '+' + t), ...r.minus.map(t => '−' + t)].join(' ')}`),
+      el('button', { class: 'knopf', type: 'button', 'aria-label': 'Regel löschen', onclick: async e => {
+        if (!confirm(`Regel „${r.name}“ löschen? Schon gesetzte Tags bleiben.`)) return;
+        try { await post('/casa/api/regel/' + r.id, {}, 'DELETE'); e.target.closest('.vz').remove(); ladeMeta(); } catch (x) { kiSys('Fehler: ' + x.message); }
+      } }, '✕')))),
+    el('div', { class: 'leise' }, 'Regeln greifen bei neuer Mail (alle 5 min), je Mail einmal.')));
+  return karte;
+}
+
+// Chat: gestreamt, mit geöffneter Unterhaltung als Kontext
+const verlauf = [];
+let chatLaeuft = false;
+async function kiFrage(text) {
+  text = text.trim(); if (!text || chatLaeuft) return;
+  const m = text.match(/^regel\s*:\s*(.*)$/is);
+  if (m) { blase('ich', text); return regel(m[1]); }
+  blase('ich', text); verlauf.push({ role: 'user', content: text });
+  const b = blase('ki', '…'); chatLaeuft = true;
+  const t0 = Date.now(); const iv = setInterval(() => { if (b.textContent.startsWith('…')) b.textContent = `… ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+  let antwort = '';
+  try {
+    const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ thread: zustand.thread, verlauf }) });
+    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    const leser = r.body.getReader(), dec = new TextDecoder();
+    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); b.textContent = antwort; b.parentElement.parentElement.scrollTop = 1e9; }
+    if (!antwort) b.textContent = '(keine Antwort)';
+    verlauf.push({ role: 'assistant', content: antwort });
+  } catch (e) { b.textContent = 'Fehler: ' + e.message; verlauf.pop(); }
+  finally { clearInterval(iv); chatLaeuft = false; }
 }
 $('#ki-form').addEventListener('submit', e => { e.preventDefault(); const t = $('#ki-text'); kiFrage(t.value); t.value = ''; t.style.height = ''; });
 $('#ki-text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#ki-form').requestSubmit(); } });
-$('#ki-text').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px'; });
+$('#ki-text').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, innerHeight * 0.45) + 'px'; });
 for (const b of document.querySelectorAll('#ki-schnell [data-prompt]')) b.addEventListener('click', () => kiFrage(b.dataset.prompt));
+$('#ki-sortieren').addEventListener('click', sortieren);
+$('#ki-regel').addEventListener('click', () => regel());
+$('#ki-regeln').addEventListener('click', regelListe);
 
 /* ---------- Tastatur (breit) ---------- */
 addEventListener('keydown', e => {
@@ -438,6 +610,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'k' || e.key === 'ArrowUp') { const n = zeilen[i - 1]; if (n) { n.click(); n.scrollIntoView({ block: 'nearest' }); e.preventDefault(); } }
   else if (e.key === '/') { e.preventDefault(); $('#suche').focus(); $('#suche').select(); }
   else if (e.key === 'r' && zustand.thread) { $('#antworten').click(); }
+  else if (e.key === 's') { e.preventDefault(); sortieren(); }
   else if (e.key === 'a') { e.preventDefault(); if (schmal.matches) ansicht('ki'); else kiSchublade(true); $('#ki-text').focus(); }
 });
 

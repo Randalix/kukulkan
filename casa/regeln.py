@@ -1,0 +1,187 @@
+"""casa: Regeln und Kategorien (Ablage, Prüfung, Anwenden, Batch-Datei für den post-new-Hook).
+
+Ablage in CASA_CONFIG_DIR (Default ~/.config/mail-web):
+  kategorien.json  [{name, tag, hilfe}]
+  regeln.json      [{id, name, query, plus, minus, aktiv, erstellt}]
+  regeln.batch     erzeugt; der post-new-Hook ruft `notmuch tag --batch --input=…` auf.
+Jede Regel wirkt im Hook nur auf `tag:new and not tag:geregelt`, danach `+geregelt`.
+"""
+import datetime
+import json
+import os
+import re
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, Iterable, List
+
+import notmuch2
+
+ORDNER = Path(os.getenv("CASA_CONFIG_DIR", os.path.expanduser("~/.config/mail-web")))
+MARKER = "geregelt"
+TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+# Tags, die die App nie setzen/entfernen darf (Zustand von notmuch/Hooks)
+GESCHUETZT = {"new", MARKER, "deleted", "sent", "draft", "attachment", "signed", "encrypted",
+              "replied", "passed"}
+
+STANDARD_KATEGORIEN = [
+    {"name": "Arbeit", "tag": "work", "hilfe": "Jobs, Kunden, Projekte"},
+    {"name": "Rechnung", "tag": "invoice", "hilfe": "Rechnungen, Zahlungen, Belege"},
+    {"name": "Shopping", "tag": "shopping", "hilfe": "Bestellungen, Versand, Händler"},
+    {"name": "Sozial", "tag": "social", "hilfe": "soziale Netzwerke, Gruppen, Foodsharing"},
+    {"name": "Newsletter", "tag": "newsletter", "hilfe": "Newsletter, Werbung, Angebote"},
+    {"name": "Info", "tag": "info", "hilfe": "automatische Benachrichtigungen, Konten, Sicherheit"},
+    {"name": "Privat", "tag": "privat", "hilfe": "Familie, Freunde, persönliche Mails"},
+    {"name": "Spam-Verdacht", "tag": "spammy", "hilfe": "Spam, Gewinnspiele, Casino, Betrug"},
+]
+
+
+class RegelFehler(ValueError):
+    pass
+
+
+def _lies(name: str, standard: Any) -> Any:
+    p = ORDNER / name
+    if not p.exists():
+        return standard
+    return json.loads(p.read_text(encoding="utf8"))
+
+
+def _schreib(name: str, daten: Any) -> None:
+    ORDNER.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=ORDNER, prefix="." + name)
+    with os.fdopen(fd, "w", encoding="utf8") as f:
+        if isinstance(daten, str):
+            f.write(daten)
+        else:
+            json.dump(daten, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, ORDNER / name)
+
+
+def kategorien() -> List[Dict[str, str]]:
+    return _lies("kategorien.json", STANDARD_KATEGORIEN)
+
+
+def regeln() -> List[Dict[str, Any]]:
+    return _lies("regeln.json", [])
+
+
+def pruefe_tags(tags: Iterable[str]) -> List[str]:
+    aus = []
+    for t in tags:
+        t = (t or "").strip().lower()
+        if not t:
+            continue
+        if t == "inbox" or t == "unread":
+            aus.append(t)
+            continue
+        if not TAG_RE.match(t) or t in GESCHUETZT:
+            raise RegelFehler(f"Tag nicht erlaubt: {t!r}")
+        aus.append(t)
+    return sorted(set(aus))
+
+
+def pruefe_query(db: notmuch2.Database, query: str) -> int:
+    q = (query or "").strip()
+    if not q or "\n" in q or "\r" in q or len(q) > 500:
+        raise RegelFehler("Suche leer, zu lang oder mehrzeilig")
+    if q in ("*", "tag:inbox", "tag:unread"):
+        raise RegelFehler("Suche zu allgemein")
+    # Klammern müssen ausgeglichen sein (außerhalb von "…"), sonst bricht die Query im
+    # Hook aus "tag:new and not tag:geregelt and (…)" aus und trifft alle Mails.
+    tiefe, in_q = 0, False
+    for c in q:
+        if c == '"':
+            in_q = not in_q
+        elif not in_q and c in "()":
+            tiefe += 1 if c == "(" else -1
+            if tiefe < 0:
+                break
+    if tiefe != 0 or in_q:
+        raise RegelFehler("Klammern oder Anführungszeichen nicht ausgeglichen")
+    try:
+        return db.count_messages(q)
+    except notmuch2.NotmuchError as e:
+        raise RegelFehler(f"Suche ungültig: {e}") from e
+
+
+def normalisiere(db: notmuch2.Database, roh: Dict[str, Any]) -> Dict[str, Any]:
+    plus, minus = pruefe_tags(roh.get("plus", [])), pruefe_tags(roh.get("minus", []))
+    if "unread" in plus or "inbox" in plus:
+        raise RegelFehler("Regeln dürfen nichts in den Posteingang holen oder ungelesen machen")
+    if not plus and not minus:
+        raise RegelFehler("Regel ändert nichts")
+    if set(plus) & set(minus):
+        raise RegelFehler("Tag zugleich hinzufügen und entfernen")
+    query = (roh.get("query") or "").strip()
+    treffer = pruefe_query(db, query)
+    name = re.sub(r"\s+", " ", str(roh.get("name") or query))[:60]
+    return {"name": name, "query": query, "plus": plus, "minus": minus,
+            "erklaerung": str(roh.get("erklaerung") or "")[:200], "treffer": treffer}
+
+
+def batch_text(liste: List[Dict[str, Any]]) -> str:
+    zeilen = ["# erzeugt von mail_web/casa/regeln.py – nicht von Hand ändern"]
+    for r in liste:
+        if not r.get("aktiv", True):
+            continue
+        ops = " ".join([f"+{t}" for t in r["plus"]] + [f"-{t}" for t in r["minus"]])
+        zeilen.append(f"{ops} -- tag:new and not tag:{MARKER} and ({r['query']})")
+    zeilen.append(f"+{MARKER} -- tag:new and not tag:{MARKER}")
+    return "\n".join(zeilen) + "\n"
+
+
+def speichere(regel: Dict[str, Any]) -> Dict[str, Any]:
+    liste = regeln()
+    r = {"id": uuid.uuid4().hex[:8], "name": regel["name"], "query": regel["query"],
+         "plus": regel["plus"], "minus": regel["minus"], "aktiv": True,
+         "erstellt": datetime.datetime.now().isoformat(timespec="seconds")}
+    liste.append(r)
+    _schreib("regeln.json", liste)
+    _schreib("regeln.batch", batch_text(liste))
+    return r
+
+
+def loesche(rid: str) -> bool:
+    liste = regeln()
+    neu = [r for r in liste if r["id"] != rid]
+    if len(neu) == len(liste):
+        return False
+    _schreib("regeln.json", neu)
+    _schreib("regeln.batch", batch_text(neu))
+    return True
+
+
+def schreib_db(retries: int = 20) -> notmuch2.Database:
+    """Schreibzugriff; wartet, falls `notmuch new` (Timer) gerade sperrt."""
+    letzter = None
+    for _ in range(retries):
+        try:
+            return notmuch2.Database(mode=notmuch2.Database.MODE.READ_WRITE)
+        except notmuch2.NotmuchError as e:
+            letzter = e
+            time.sleep(0.5)
+    raise RegelFehler(f"Datenbank gesperrt: {letzter}")
+
+
+def tagge(query: str, plus: List[str], minus: List[str], limit: int = 5000) -> int:
+    """Wendet Tags auf alle Nachrichten der Query an (inkl. Maildir-Flags)."""
+    plus, minus = pruefe_tags(plus), pruefe_tags(minus)
+    db = schreib_db()
+    n = 0
+    try:
+        with db.atomic():
+            for msg in db.messages(query, exclude_tags=[]):
+                n += 1
+                if n > limit:
+                    raise RegelFehler(f"Mehr als {limit} Nachrichten, abgebrochen")
+                with msg.frozen():
+                    for t in minus:
+                        msg.tags.discard(t)
+                    for t in plus:
+                        msg.tags.add(t)
+                msg.tags.to_maildir_flags()
+    finally:
+        db.close()
+    return n

@@ -5,9 +5,11 @@ Aufruf:  casa/tools/test_ui.py                 Test
          casa/tools/test_ui.py --bilder DIR    zusätzlich Screenshots (Testdaten)
 Braucht: .venv (casa/tools/setup-venv.sh), /usr/bin/chromium, python3-playwright.
 """
-import argparse, os, shutil, socket, subprocess, sys, tempfile, time
+import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 from playwright.sync_api import sync_playwright
 
 REPO = Path(__file__).resolve().parents[2]
@@ -24,8 +26,34 @@ shutil.copytree(REPO / 'server/test/mails', mails, ignore=shutil.ignore_patterns
 (tmp / 'xdg').mkdir()
 conf = tmp / 'notmuch-config'
 conf.write_text(f'[database]\npath={mails}\n[search]\nexclude_tags=deleted\n[new]\ntags=unread;inbox\n')
-env = dict(os.environ, NOTMUCH_CONFIG=str(conf), XDG_CONFIG_HOME=str(tmp / 'xdg'), HOME=str(tmp))
+
+# Fake-Modell (OpenAI-kompatibel): deterministisch, ohne Hufflepuff
+class FakeLLM(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        d = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        sys_, nutzer = d['messages'][0]['content'], d['messages'][-1]['content']
+        if d.get('stream'):
+            self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
+            for t in ['Fake', '-Antwort', f' (Kontext: {"ja" if "<<<MAIL" in sys_ else "nein"})']:
+                self.wfile.write(b'data: ' + json.dumps({'choices': [{'delta': {'content': t}}]}).encode() + b'\n\n')
+            self.wfile.write(b'data: [DONE]\n\n'); return
+        if 'sortierst' in sys_:
+            nrs = re.findall(r'^(\d+) \|', nutzer, re.M)
+            out = {n: ('newsletter' if int(n) % 2 == 0 else 'erfunden') for n in nrs}
+        else:
+            adr = re.search(r'Von: .*?([\w.+-]+@[\w.-]+)', nutzer)
+            out = {'name': 'Test-Regel', 'query': f'from:{adr.group(1)}' if adr else 'from:nobody@x',
+                   'plus': ['newsletter'], 'minus': ['inbox'], 'erklaerung': 'Fake'}
+        b = json.dumps({'choices': [{'message': {'content': json.dumps(out)}}]}).encode()
+        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b)
+llm = ThreadingHTTPServer(('127.0.0.1', 0), FakeLLM)
+threading.Thread(target=llm.serve_forever, daemon=True).start()
+
+env = dict(os.environ, NOTMUCH_CONFIG=str(conf), XDG_CONFIG_HOME=str(tmp / 'xdg'), HOME=str(tmp),
+           CASA_LLM_URL=f'http://127.0.0.1:{llm.server_address[1]}/v1', CASA_CONFIG_DIR=str(tmp / 'casa'))
 subprocess.run(['notmuch', 'new', '--quiet'], env=env, check=True)
+nm = lambda *a: subprocess.run(['notmuch', *a], env=env, check=True, capture_output=True, text=True).stdout
 
 s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()
 srv = subprocess.Popen([str(REPO / '.venv/bin/python'), str(REPO / 'casa/app.py'), '--port', str(port)],
@@ -87,10 +115,49 @@ try:
         p.fill('#suche', 'tag:inbox'); p.press('#suche', 'Enter'); p.wait_for_selector('.thr')
         p.keyboard.press('j'); time.sleep(0.4)
         ok(p.locator('.thr[aria-current="true"]').count() == 1, 'Taste j öffnet eine Unterhaltung')
-        # Assistent (Platzhalter)
-        p.fill('#ki-text', 'Hallo'); p.press('#ki-text', 'Enter'); p.wait_for_selector('.blase.ki')
+        # Assistent: Chat (gestreamt, mit Kontext der geöffneten Unterhaltung)
+        p.fill('#ki-text', 'Hallo'); p.press('#ki-text', 'Enter')
+        p.wait_for_function("() => [...document.querySelectorAll('.blase.ki')].pop()?.textContent.includes('Kontext')")
         ok(p.locator('.blase.ich').last.inner_text() == 'Hallo', 'Assistent: Frage erscheint')
-        ok('nicht verbunden' in p.locator('.blase.ki').last.inner_text(), 'Assistent sagt ehrlich: nicht verbunden')
+        ok(p.locator('.blase.ki').last.inner_text() == 'Fake-Antwort (Kontext: ja)', 'Chat streamt Antwort mit Mail-Kontext')
+        ok(p.locator('#kategorien .chip').count() == 8, 'Kategorien-Chips links')
+        # Sortieren → Vorschläge (unbekannte Tags fallen raus) → Übernehmen
+        p.fill('#suche', 'tag:inbox'); p.press('#suche', 'Enter'); p.wait_for_selector('.thr')
+        p.click('#ki-sortieren'); p.wait_for_selector('#karte-sortieren')
+        gesamt = p.locator('#karte-sortieren .vz').count()
+        gewaehlt = p.locator('#karte-sortieren input[type=checkbox]:checked').count()
+        ok(gesamt > 2 and gewaehlt == (gesamt + 1) // 2, f'Sortier-Vorschlag: {gewaehlt}/{gesamt} (erfundene Tags verworfen)')
+        if bilder: p.screenshot(path=str(bilder / 'breit-sortieren.png'))
+        p.locator('#karte-sortieren .knopf.primaer').click(); p.wait_for_selector('.blase.sys:has-text("einsortiert")')
+        n_nl = len(nm('search', '--output=threads', 'tag:newsletter').split())
+        ok(n_nl == gewaehlt, f'Kategorie in notmuch gesetzt ({n_nl} Threads tag:newsletter)')
+        ok(p.locator('.thr .pill:text-is("newsletter")').count() >= 1, 'Liste zeigt die neue Kategorie')
+        # Kategorie per Auswahl in der Mitte ändern
+        p.locator('.thr').first.click(); p.wait_for_selector('.msg[open]')
+        tid = p.locator('.thr[aria-current="true"]').get_attribute('data-thread')
+        p.select_option('#kat-wahl', 'work'); p.wait_for_selector('.blase.sys:has-text("Arbeit einsortiert")')
+        tags = nm('search', '--output=tags', f'thread:{tid}').split()
+        ok('work' in tags and 'newsletter' not in tags, f'Auswahl setzt Kategorie, alte fällt weg ({tags})')
+        # Regel: Vorschlag → speichern + anwenden
+        p.click('#ki-regel'); p.wait_for_selector('#karte-regel')
+        q = p.locator('#karte-regel input[aria-label="notmuch-Suche"]').input_value()
+        ok(q.startswith('from:'), f'Regel-Vorschlag mit Absender ({q})')
+        info = p.locator('#karte-regel').inner_text()
+        ok('[object' not in info and '· ' in info, 'Regel-Karte zeigt Beispiel-Betreffs')
+        if bilder: p.screenshot(path=str(bilder / 'breit-regel.png'))
+        p.locator('#karte-regel .knopf.primaer').click(); p.wait_for_selector('.blase.sys:has-text("gespeichert")')
+        regeln_ = json.loads((tmp / 'casa/regeln.json').read_text())
+        ok(len(regeln_) == 1 and regeln_[0]['minus'] == ['inbox'], 'Regel in regeln.json')
+        ok(nm('count', f'({q}) and tag:inbox') == '0\n', 'Regel auf vorhandene Mail angewendet (aus dem Posteingang)')
+        batch = (tmp / 'casa/regeln.batch').read_text()
+        ok(f'+newsletter -inbox -- tag:new and not tag:geregelt and ({q})' in batch, 'Batch-Datei für den post-new-Hook')
+        # Batch wie im Hook: wirkt nur auf neue, ungeregelte Mail, einmal
+        nm('tag', '+inbox', '--', q); nm('tag', '+new', '--', q)
+        nm('tag', '--batch', f'--input={tmp / "casa/regeln.batch"}')
+        ok(nm('count', f'({q}) and tag:inbox') == '0\n' and nm('count', f'({q}) and not tag:geregelt') == '0\n', 'Hook-Batch sortiert neue Mail und markiert sie')
+        nm('tag', '+inbox', '--', q); nm('tag', '--batch', f'--input={tmp / "casa/regeln.batch"}')
+        ok(nm('count', f'({q}) and tag:inbox') != '0\n', 'Hook-Batch greift je Mail nur einmal')
+        p.click('#ki-regeln'); ok(p.locator('.ki-karte:has-text("Regeln (1)")').count() == 1, 'Regel-Liste zeigt die Regel')
         # Schreiben: Senden gesperrt
         p.click('#antworten'); p.wait_for_selector('#schreiben')
         ok(p.locator('#schreiben button[type="submit"]').is_disabled(), 'Senden im Nur-Lesen-Modus gesperrt')
@@ -125,9 +192,22 @@ try:
         # Sperre schreibender Endpunkte
         code = p.evaluate("fetch('/api/tag/?type=message&id=x&tag=y&op=add').then(r => r.status)")
         ok(code == 403, f'Tag-Endpunkt gesperrt ({code})')
+        # CSRF: ohne X-Casa bzw. fremde Herkunft → 403; Regel-Prüfung lehnt Gefährliches ab
+        def roh(pfad, daten, kopf):
+            try: return urlopen(Request(basis + pfad, data=json.dumps(daten).encode(), headers=kopf), timeout=10).status
+            except HTTPError as e: return e.code
+        js = {'Content-Type': 'application/json'}
+        ok(roh('casa/api/kategorie', {'zuordnung': {}}, js) == 403, 'POST ohne X-Casa → 403')
+        ok(roh('casa/api/kategorie', {'zuordnung': {}}, dict(js, **{'X-Casa': '1', 'Origin': 'https://boese.example'})) == 403, 'fremder Origin → 403')
+        ok(roh('casa/api/kategorie', {'zuordnung': {}}, {'Content-Type': 'text/plain', 'X-Casa': '1'}) == 403, 'Nicht-JSON → 403')
+        for bad, was in [({'query': '*', 'plus': ['x']}, 'Query *'), ({'query': 'from:a', 'plus': ['new']}, 'geschütztes Tag'),
+                         ({'query': 'from:a', 'plus': ['inbox']}, 'inbox hinzufügen'), ({'query': 'from:a\n+x -- *', 'plus': ['x']}, 'Zeilenumbruch'),
+                         ({'query': 'from:a', 'plus': ['a b']}, 'Tag mit Leerzeichen'),
+                         ({'query': 'from:a) or (*', 'plus': ['x']}, 'Ausbruch aus der Klammer'), ({'query': 'from:"a', 'plus': ['x']}, 'offenes Anführungszeichen')]:
+            ok(roh('casa/api/regel/pruefen', bad, dict(js, **{'X-Casa': '1'})) == 400, f'Regel abgelehnt: {was}')
         b.close()
 finally:
-    srv.terminate(); srv.wait(5)
+    srv.terminate(); srv.wait(5); llm.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)
 
 print(f'\n{"FEHLER: " + str(len(fehler)) if fehler else "alles grün"}')
