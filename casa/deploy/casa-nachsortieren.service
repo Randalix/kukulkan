@@ -5,7 +5,8 @@ After=network-online.target
 [Service]
 Type=oneshot
 # nicht parallel zum Morgenlauf: dann diesmal überspringen (Conflicts= würde ihn beenden)
-ExecCondition=/bin/sh -c '! systemctl --user is-active -q casa-morgens.service'
+# Oneshot läuft als „activating“ – deshalb ActiveState prüfen, nicht is-active
+ExecCondition=/bin/sh -c 'case "$$(systemctl --user show -p ActiveState --value casa-morgens.service)" in active|activating) exit 1;; esac'
 WorkingDirectory=/mnt/raid1/mail_web/casa
 ExecStart=/mnt/raid1/mail_web/.venv/bin/python morgens.py --nachsortieren
 Nice=10
