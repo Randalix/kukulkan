@@ -56,6 +56,14 @@ threading.Thread(target=llm.serve_forever, daemon=True).start()
 env = dict(os.environ, NOTMUCH_CONFIG=str(conf), XDG_CONFIG_HOME=str(tmp / 'xdg'), HOME=str(tmp),
            CASA_LLM_URL=f'http://127.0.0.1:{llm.server_address[1]}/v1', CASA_CONFIG_DIR=str(tmp / 'casa'),
            CASA_THEMEN_ZEITRAUM='date:1970..')
+(mails / 'cur').mkdir(exist_ok=True)
+(mails / 'cur' / 'casa-html-extern:2,').write_text(
+    'From: Shop <shop@shop.example>\nTo: joe@example.org\nSubject: Extern HTML\nMessage-ID: <extern@test>\n'
+    'Date: Mon, 1 Jan 2024 10:00:00 +0000\nMIME-Version: 1.0\nContent-Type: text/html; charset=utf-8\n\n'
+    '<html><head><style>.k{color:red}</style><link rel="stylesheet" href="https://css.example/a.css"></head>'
+    '<body><p class="k">Hallo</p><img src="https://bilder.example/logo.png" onerror="alert(1)">'
+    '<script>alert(2)</script><form action="https://x.example"><input name="pw"></form>'
+    '<iframe src="https://x.example"></iframe><a href="javascript:alert(3)">x</a></body></html>\n')
 subprocess.run(['notmuch', 'new', '--quiet'], env=env, check=True)
 nm = lambda *a: subprocess.run(['notmuch', *a], env=env, check=True, capture_output=True, text=True).stdout
 
@@ -297,6 +305,10 @@ try:
         # Sperre schreibender Endpunkte
         code = p.evaluate("fetch('/api/tag/?type=message&id=x&tag=y&op=add').then(r => r.status)")
         ok(code == 403, f'Tag-Endpunkt gesperrt ({code})')
+        # HTML mit externen Inhalten: Bilder/CSS bleiben, Aktives fliegt raus
+        h = urlopen(basis + 'casa/api/html?message=extern@test', timeout=10).read().decode()
+        ok('https://bilder.example/logo.png' in h and '.k{color:red}' in h, 'HTML behält externe Bilder und <style>-CSS (Stylesheet-Links entfernt der Cleaner)')
+        ok(all(x not in h for x in ('<script', 'onerror', '<form', '<iframe', 'javascript:')), f'HTML ohne Skript/Formular/Frame ({h[:300]})')
         # CSRF: ohne X-Casa bzw. fremde Herkunft → 403; Regel-Prüfung lehnt Gefährliches ab
         def roh(pfad, daten, kopf):
             try: return urlopen(Request(basis + pfad, data=json.dumps(daten).encode(), headers=kopf), timeout=10).status

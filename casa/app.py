@@ -185,6 +185,14 @@ def create_app():
     schnappschuesse: dict = {}
     schnapp_lock = threading.Lock()
 
+    @app.route("/casa/api/html")
+    def html_extern():
+        """HTML einer Nachricht mit externen Bildern/CSS (Skripte, Formulare, Frames entfernt).
+        Wird nur im Sandbox-Iframe mit CSP angezeigt (index.html: htmlRahmen)."""
+        msg = kukulkan.get_message(request.args.get("message"))
+        html, _ = kukulkan.get_nested_body(kukulkan.email_from_notmuch(msg), True, extern=True)
+        return Response(html, mimetype="text/plain")
+
     @app.route("/casa/api/aktion", methods=["POST"])
     def aktion():
         d = request.get_json() or {}

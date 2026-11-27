@@ -752,10 +752,10 @@ function htmlRahmen(mid) {
   const hoehe = e => { if (e.source === f.contentWindow && e.data?.casaHoehe > 0) f.style.height = Math.min(e.data.casaHoehe + 4, 20000) + 'px'; };
   addEventListener('message', hoehe);
   new MutationObserver((_, o) => { if (!f.isConnected) { removeEventListener('message', hoehe); o.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
-  api('/api/message_html/?message=' + encodeURIComponent(mid)).then(html => {
+  api('/casa/api/html?message=' + encodeURIComponent(mid)).then(html => {
     const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline' https: http:; font-src data: https: http:; img-src data: https: http:`;
     const melder = `<script nonce="${nonce}">(()=>{const m=()=>parent.postMessage({casaHoehe:Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height,document.body?document.body.scrollHeight+16:0))},'*');new ResizeObserver(m).observe(document.documentElement);addEventListener('load',m);m();})()<\/script>`;
-    f.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>html,body{overflow-y:hidden}body{margin:8px;font:15px/1.45 system-ui,sans-serif;color:#222;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}</style>` + html + melder;
+    f.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>html,body{overflow-y:hidden}body{margin:8px;font:15px/1.45 system-ui,sans-serif;color:#222;overflow-wrap:break-word}img{max-width:100%;height:auto}table{max-width:100%}</style>` + html + melder;
   }).catch(e => { f.replaceWith(el('div', { class: 'fehler' }, 'HTML nicht ladbar: ' + e.message)); });
   return f;
 }

@@ -63,6 +63,12 @@ cleaner = Cleaner(javascript=True,
                   remove_unknown_tags=True,
                   safe_attrs_only=False,
                   add_nofollow=True)
+# casapicante: Variante für die Mail-App, die HTML im Sandbox-Iframe mit CSP zeigt (Skripte per
+# CSP gesperrt). Bilder, <style>, Inline-Styles und Stylesheet-Links bleiben stehen.
+cleaner_extern = Cleaner(javascript=True, scripts=True, page_structure=True,
+                         processing_instructions=True, style=False, links=False, meta=True,
+                         embedded=True, frames=True, forms=True, remove_unknown_tags=True,
+                         safe_attrs_only=False, add_nofollow=True)
 
 
 send_queue: queue.Queue = queue.Queue()
@@ -848,7 +854,7 @@ def get_text_content(part: email.message.Message, fallbacks: Tuple[str, str] = (
         return raw.decode("latin-1")  # type: ignore[union-attr]
 
 
-def get_nested_body(email_msg: email.message.Message, html: bool = False) -> Tuple[str, bool]:
+def get_nested_body(email_msg: email.message.Message, html: bool = False, extern: bool = False) -> Tuple[str, bool]:
     """Gets all, potentially MIME-nested bodies."""
     has_html = False
     content = ""
@@ -865,7 +871,7 @@ def get_nested_body(email_msg: email.message.Message, html: bool = False) -> Tup
             compressed_data = content_info['content']
             smime = compressed_data['encap_content_info']['content'].native
             tmp = email.message_from_bytes(smime, policy=policy)  # type: ignore[arg-type]
-            tmp_content, tmp_has_html = get_nested_body(tmp, html)
+            tmp_content, tmp_has_html = get_nested_body(tmp, html, extern)
             content += tmp_content
             if tmp_has_html:
                 has_html = True
@@ -881,12 +887,14 @@ def get_nested_body(email_msg: email.message.Message, html: bool = False) -> Tup
 
         # remove any conflicting document encodings
         tmp_html = lxml.html.fromstring(re.sub("<[?]xml[^>]+>", "", content))
-        for tag in tmp_html.xpath('//*[@*[contains(.,"http")]]'):  # type: ignore[union-attr]
-            for name, value in tag.items():  # type: ignore[union-attr]
-                if "http" in value and not name == "href":
-                    del tag.attrib[name]  # type: ignore[union-attr]
-        content = lxml.html.tostring(cleaner.clean_html(tmp_html), encoding=str)
-        content = re.sub(r'(?i)background-image:.*http.*?;', '', content)
+        if not extern:  # casapicante: extern=True lässt externe Bilder/CSS stehen
+            for tag in tmp_html.xpath('//*[@*[contains(.,"http")]]'):  # type: ignore[union-attr]
+                for name, value in tag.items():  # type: ignore[union-attr]
+                    if "http" in value and not name == "href":
+                        del tag.attrib[name]  # type: ignore[union-attr]
+        content = lxml.html.tostring((cleaner_extern if extern else cleaner).clean_html(tmp_html), encoding=str)
+        if not extern:
+            content = re.sub(r'(?i)background-image:.*http.*?;', '', content)
 
         # Copilot
         # Replace cid: references with data URIs for inline content
