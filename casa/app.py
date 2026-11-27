@@ -39,6 +39,7 @@ SUCHEN = [
     ("Ungelesen", "tag:inbox and tag:unread"),
     ("Markiert", "tag:flagged"),
     ("Gesendet", "tag:sent and date:8w.."),
+    ("Spam", "tag:spam and date:8w.."),
 ]
 
 
@@ -177,6 +178,33 @@ def create_app():
         if not regeln.loesche(rid):
             abort(404)
         return jsonify({"ok": True})
+
+    # Rückgängig-Schnappschüsse im Speicher (gunicorn: 1 Worker, mehrere Threads)
+    import threading, time as _time, uuid as _uuid
+    schnappschuesse: dict = {}
+    schnapp_lock = threading.Lock()
+
+    @app.route("/casa/api/aktion", methods=["POST"])
+    def aktion():
+        d = request.get_json() or {}
+        name = d.get("aktion")
+        if name == "rueckgaengig":
+            with schnapp_lock:
+                eintrag = schnappschuesse.pop(str(d.get("token")), None)
+            if not eintrag:
+                abort(410, description="Rückgängig nicht mehr möglich")
+            return jsonify({"wiederhergestellt": regeln.rueckgaengig(eintrag[1])})
+        ids = thread_ids()
+        vorher = regeln.aktion(ids, name)
+        token = _uuid.uuid4().hex
+        with schnapp_lock:
+            jetzt = _time.time()
+            for k in [k for k, (t, _) in schnappschuesse.items() if jetzt - t > 600]:
+                del schnappschuesse[k]
+            while len(schnappschuesse) >= 100:
+                schnappschuesse.pop(next(iter(schnappschuesse)))
+            schnappschuesse[token] = (jetzt, vorher)
+        return jsonify({"nachrichten": len(vorher), "token": token})
 
     @app.route("/casa/api/themen", methods=["POST"])
     def themen_erzeugen():

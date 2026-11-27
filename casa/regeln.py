@@ -214,3 +214,60 @@ def tagge(query: str, plus: List[str], minus: List[str], limit: int = 5000) -> i
     finally:
         db.close()
     return n
+
+
+# ---- Aktionen aus der Liste (feste Tag-Änderungen, mit Rückgängig) ----------
+AKTIONEN = {
+    "archiv": ([], ["inbox"]),
+    "gelesen": ([], ["unread"]),
+    "ungelesen": (["unread"], []),
+    "spam": (["spam"], ["inbox", "unread"]),
+    "kein_spam": (["inbox"], ["spam"]),
+}
+BETROFFEN = {"inbox", "unread", "spam"}   # nur diese Tags merkt sich der Schnappschuss
+
+
+def aktion(thread_ids: List[str], name: str) -> Dict[str, List[str]]:
+    """Wendet eine feste Aktion auf ganze Threads an. Rückgabe: Schnappschuss
+    {message_id: [betroffene Tags vorher]} für rueckgaengig()."""
+    if name not in AKTIONEN:
+        raise RegelFehler(f"Unbekannte Aktion: {name}")
+    if not thread_ids or not all(isinstance(t, str) and t.isalnum() for t in thread_ids):
+        raise RegelFehler("Keine gültigen Threads")
+    plus, minus = AKTIONEN[name]
+    query = " or ".join(f"thread:{t}" for t in thread_ids)
+    vorher: Dict[str, List[str]] = {}
+    db = schreib_db()
+    try:
+        with db.atomic():
+            for msg in db.messages(query, exclude_tags=[]):
+                vorher[msg.messageid] = sorted(BETROFFEN & set(msg.tags))
+                with msg.frozen():
+                    for t in minus:
+                        msg.tags.discard(t)
+                    for t in plus:
+                        msg.tags.add(t)
+                msg.tags.to_maildir_flags()
+    finally:
+        db.close()
+    return vorher
+
+
+def rueckgaengig(vorher: Dict[str, List[str]]) -> int:
+    """Stellt die betroffenen Tags laut Schnappschuss wieder her (andere Tags bleiben)."""
+    db = schreib_db()
+    n = 0
+    try:
+        with db.atomic():
+            for mid, tags in vorher.items():
+                msg = db.find(mid)
+                with msg.frozen():
+                    for t in BETROFFEN - set(tags):
+                        msg.tags.discard(t)
+                    for t in tags:
+                        msg.tags.add(t)
+                msg.tags.to_maildir_flags()
+                n += 1
+    finally:
+        db.close()
+    return n
