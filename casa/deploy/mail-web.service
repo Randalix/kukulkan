@@ -1,0 +1,19 @@
+# casa: Mail-App (kukulkan-Backend + casa/web). Nur an die Docker-Bridge von
+# NPM gebunden (docker_default, 172.22.0.1), nicht ans LAN: der Login sitzt in
+# NPM (Access List), direkt erreichbar wäre die Post sonst ohne Login.
+# Installieren: ln -sf /mnt/raid1/mail_web/casa/deploy/mail-web.service ~/.config/systemd/user/
+[Unit]
+Description=casa Mail-App (notmuch, kukulkan-Backend)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/mnt/raid1/mail_web
+Environment=CASA_READONLY=1
+# gthread statt sync: send_progress streamt (siehe kukulkan README)
+ExecStart=/mnt/raid1/mail_web/.venv/bin/gunicorn --worker-class gthread --workers 1 --threads 8 --bind 172.22.0.1:8102 --chdir /mnt/raid1/mail_web/casa "app:create_app()"
+# Bridge existiert erst, wenn Docker läuft: bis dahin neu versuchen
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
