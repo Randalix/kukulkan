@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mail</title>
+<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=3">
+<script src="https://casapicante.duckdns.org/casa.js?v=3" defer></script>
+<style>
+  :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: 340px; --spalte-r: 360px; --unten: 0px; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.45 var(--sans); display: flex; flex-direction: column; overflow: hidden; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .casa-leiste { position: relative; }
+  .nurlesen { font-size: 12px; color: var(--leise); border: 1px solid var(--linie); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+
+  /* Drei Spalten */
+  #app { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--spalte-l) minmax(0, 1fr) var(--spalte-r); }
+  .spalte { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--rand); background: var(--bg); }
+  .spalte:last-child { border-right: 0; }
+  .kopf { flex: none; padding: 10px 12px; border-bottom: 1px solid var(--rand); display: flex; gap: 8px; align-items: center; }
+  .kopf h2 { margin: 0; font: 600 15px/1.2 var(--serif); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+
+  /* Links: Übersicht */
+  #suche { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); }
+  #suche:focus { outline: 2px solid var(--akzent); outline-offset: -1px; }
+  .chips { display: flex; gap: 6px; padding: 8px 12px; overflow-x: auto; flex: none; border-bottom: 1px solid var(--rand); scrollbar-width: none; }
+  .chip { flex: none; border: 1px solid var(--linie); background: var(--karte); border-radius: 999px; padding: 4px 10px; font-size: 13px; white-space: nowrap; }
+  .chip[aria-pressed="true"] { background: var(--akzent); border-color: var(--akzent); color: var(--akzent-text); }
+  .chip .n { opacity: .75; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .tags { padding: 0 12px 8px; display: none; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--rand); }
+  .tags.offen { display: flex; }
+  .tags .chip { font-size: 12px; padding: 2px 8px; }
+  .liste { list-style: none; margin: 0; padding: 0; }
+  .thr { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--rand); background: transparent; padding: 10px 12px 10px 18px; position: relative; }
+  .thr:hover { background: var(--papier2); }
+  .thr[aria-current="true"] { background: var(--tag); }
+  .thr.neu::before { content: ""; position: absolute; left: 7px; top: 16px; width: 6px; height: 6px; border-radius: 50%; background: var(--akzent); }
+  .thr .z1 { display: flex; gap: 8px; align-items: baseline; }
+  .thr .wer { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+  .thr.neu .wer, .thr.neu .betreff { font-weight: 650; }
+  .thr .wann { flex: none; font-size: 12px; color: var(--leise); font-variant-numeric: tabular-nums; }
+  .thr .betreff { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .thr .z3 { display: flex; gap: 4px; margin-top: 3px; flex-wrap: wrap; align-items: center; }
+  .pill { font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 6px; background: var(--papier2); color: var(--leise); }
+  .pill.anz { background: transparent; border: 1px solid var(--linie); }
+  .mehr { display: block; margin: 12px auto; border: 1px solid var(--linie); background: var(--karte); border-radius: 10px; padding: 6px 14px; }
+  .leer, .fehler { padding: 24px 16px; color: var(--leise); text-align: center; }
+  .fehler { color: var(--rot); }
+
+  /* Mitte: Mail */
+  .mailkopf-aktionen { display: flex; gap: 6px; }
+  .knopf { border: 1px solid var(--linie); background: var(--karte); border-radius: 10px; padding: 6px 10px; font-size: 14px; white-space: nowrap; }
+  .knopf:hover { border-color: var(--akzent); }
+  .knopf.primaer { background: var(--akzent); border-color: var(--akzent); color: var(--akzent-text); }
+  .knopf[disabled] { opacity: .5; cursor: not-allowed; }
+  .msg { margin: 12px; background: var(--karte); border: 1px solid var(--linie); border-radius: 14px; box-shadow: 0 1px 3px var(--schatten); }
+  .msg > summary { list-style: none; padding: 10px 14px; display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+  .msg > summary::-webkit-details-marker { display: none; }
+  .msg .av { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--tag); color: var(--akzent2); font-weight: 700; align-self: center; }
+  .msg .von { flex: 1; min-width: 0; }
+  .msg .von b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg .von small { color: var(--leise); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg[open] .von small.vorschau { display: none; }
+  .msg:not([open]) .von small.an { display: none; }
+  .msg .datum { flex: none; color: var(--leise); font-size: 12px; }
+  .msg .inhalt { padding: 0 14px 14px; border-top: 1px solid var(--rand); }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; margin: 12px 0 0; }
+  .text details { color: var(--leise); margin: 6px 0; }
+  .text details summary { cursor: pointer; font-size: 13px; }
+  .htmlrahmen { width: 100%; height: 70vh; border: 0; margin-top: 12px; background: #fff; border-radius: 8px; }
+  .umschalter { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .anh { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .anh a { text-decoration: none; color: var(--text); border: 1px solid var(--linie); border-radius: 8px; padding: 4px 8px; font-size: 13px; background: var(--papier); }
+  .anh a:hover { border-color: var(--akzent); }
+  .platzhalter { margin: auto; text-align: center; color: var(--leise); padding: 40px 20px; }
+  .platzhalter svg { width: 56px; height: 56px; stroke: var(--linie); fill: none; stroke-width: 1.5; }
+
+  /* Schreiben */
+  .schreiben { padding: 12px; display: grid; gap: 8px; }
+  .schreiben label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--leise); }
+  .schreiben input, .schreiben textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); }
+  .schreiben textarea { min-height: 260px; resize: vertical; font: 15px/1.45 var(--sans); }
+  .schreiben .hinweis { font-size: 12px; color: var(--leise); }
+
+  /* Rechts: KI */
+  .ki-kontext { flex: none; padding: 8px 12px; border-bottom: 1px solid var(--rand); font-size: 13px; color: var(--leise); display: flex; gap: 6px; align-items: center; min-height: 38px; }
+  .ki-kontext .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ki-verlauf { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .blase { max-width: 92%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+  .blase.ich { align-self: flex-end; background: var(--akzent); color: var(--akzent-text); border-bottom-right-radius: 4px; }
+  .blase.ki { align-self: flex-start; background: var(--karte); border: 1px solid var(--linie); border-bottom-left-radius: 4px; }
+  .blase.sys { align-self: center; background: transparent; color: var(--leise); font-size: 12px; text-align: center; }
+  .ki-schnell { flex: none; display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px 0; }
+  .ki-eingabe { flex: none; display: flex; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); }
+  .ki-eingabe textarea { flex: 1; min-height: 42px; max-height: 140px; resize: none; padding: 9px 10px; border: 1px solid var(--linie); border-radius: 12px; background: var(--karte); }
+
+  /* Untere Reiter (nur schmal) */
+  #reiter { display: none; }
+
+  /* Mittel: Liste + Mail, KI als Schublade */
+  @media (max-width: 1180px) {
+    #app { grid-template-columns: var(--spalte-l) minmax(0, 1fr); }
+    #ki { position: fixed; right: 0; top: 0; bottom: 0; width: min(400px, 92vw); z-index: 60; box-shadow: -8px 0 24px var(--schatten); transform: translateX(105%); transition: transform .2s ease; border-left: 1px solid var(--rand); }
+    body.ki-offen #ki { transform: none; }
+    .nur-breit { display: none !important; }
+  }
+  @media (min-width: 1181px) { .nur-schmal-mittel { display: none !important; } }
+
+  /* Schmal (Handy): eine Spalte, Reiter unten */
+  @media (max-width: 760px) {
+    :root { --unten: calc(56px + env(safe-area-inset-bottom)); }
+    #app { display: block; position: relative; padding-bottom: var(--unten); }
+    .spalte { position: absolute; inset: 0 0 var(--unten) 0; border: 0; }
+    #ki { position: absolute; inset: 0 0 var(--unten) 0; width: auto; transform: none; box-shadow: none; transition: none; z-index: auto; }
+    body:not([data-ansicht="liste"]) #liste,
+    body:not([data-ansicht="mail"]) #mail,
+    body:not([data-ansicht="ki"]) #ki { display: none; }
+    #reiter { display: flex; position: fixed; left: 0; right: 0; bottom: 0; height: var(--unten); padding-bottom: env(safe-area-inset-bottom); background: var(--leiste-bg); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-top: 1px solid var(--linie); z-index: 40; }
+    #reiter button { flex: 1; border: 0; background: transparent; display: grid; place-items: center; gap: 2px; font-size: 11px; color: var(--leise); padding: 6px 0; }
+    #reiter button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    #reiter button[aria-selected="true"] { color: var(--akzent); }
+    .nur-schmal-mittel { display: none !important; }
+    .zurueck-liste { display: inline-block !important; }
+  }
+  .zurueck-liste { display: none; }
+</style>
+</head>
+<body data-ansicht="liste">
+<header class="casa-leiste">
+  <a class="casa-zurueck" href="https://casapicante.duckdns.org/">‹ Start</a>
+  <span class="casa-titel">Mail</span>
+  <span class="nurlesen" id="nurlesen" hidden>nur lesen</span>
+  <button class="knopf nur-schmal-mittel" id="ki-auf" type="button" aria-controls="ki">✦ Assistent</button>
+  <button class="casa-thema" type="button"></button>
+</header>
+
+<main id="app">
+  <!-- Links: Übersicht -->
+  <section class="spalte" id="liste" aria-label="Übersicht">
+    <div class="kopf">
+      <input id="suche" type="search" placeholder="Suchen (notmuch: from:, tag:, date:…)" autocomplete="off" enterkeyhint="search" aria-label="Suche">
+      <button class="knopf" id="neu" type="button" title="Neue Mail">✎</button>
+    </div>
+    <div class="chips" id="suchen" role="toolbar" aria-label="Gespeicherte Suchen"></div>
+    <div class="tags" id="tags" aria-label="Tags"></div>
+    <div class="scroll" id="liste-scroll">
+      <ul class="liste" id="threads"></ul>
+    </div>
+  </section>
+
+  <!-- Mitte: Mail -->
+  <section class="spalte" id="mail" aria-label="Mail">
+    <div class="kopf">
+      <button class="knopf zurueck-liste" type="button" data-ansicht="liste" aria-label="Zur Liste">‹</button>
+      <h2 id="mail-titel">Keine Mail gewählt</h2>
+      <div class="mailkopf-aktionen" id="mail-aktionen" hidden>
+        <button class="knopf" type="button" id="antworten">Antworten</button>
+        <button class="knopf nur-breit" type="button" id="archivieren" title="Aus dem Posteingang nehmen">Archiv</button>
+      </div>
+    </div>
+    <div class="scroll" id="mail-scroll">
+      <div class="platzhalter" id="platzhalter">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+        <p>Links eine Unterhaltung wählen.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Rechts: KI-Agent -->
+  <aside class="spalte" id="ki" aria-label="Assistent">
+    <div class="kopf">
+      <h2>✦ Assistent</h2>
+      <button class="knopf nur-schmal-mittel" type="button" id="ki-zu" aria-label="Assistent schließen">✕</button>
+    </div>
+    <div class="ki-kontext" id="ki-kontext">Kein Kontext</div>
+    <div class="scroll"><div class="ki-verlauf" id="ki-verlauf">
+      <div class="blase sys">Der Assistent ist noch nicht verbunden (Anbindung über Codeman folgt). Er wird Mails lesen und Entwürfe vorschlagen, aber nie selbst senden oder löschen.</div>
+    </div></div>
+    <div class="ki-schnell" id="ki-schnell">
+      <button class="chip" type="button" data-prompt="Fasse diese Unterhaltung kurz zusammen.">Zusammenfassen</button>
+      <button class="chip" type="button" data-prompt="Entwirf eine kurze Antwort.">Antwort entwerfen</button>
+      <button class="chip" type="button" data-prompt="Was ist hier zu tun, bis wann?">Was ist zu tun?</button>
+    </div>
+    <form class="ki-eingabe" id="ki-form">
+      <textarea id="ki-text" rows="1" placeholder="Frag zu deinen Mails …" aria-label="Nachricht an den Assistenten"></textarea>
+      <button class="knopf primaer" type="submit">Senden</button>
+    </form>
+  </aside>
+</main>
+
+<nav id="reiter" role="tablist" aria-label="Ansicht">
+  <button type="button" role="tab" data-ansicht="liste" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Übersicht</button>
+  <button type="button" role="tab" data-ansicht="mail" aria-selected="false"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>Mail</button>
+  <button type="button" role="tab" data-ansicht="ki" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Assistent</button>
+</nav>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('aria-') && v != null) { e.setAttribute(k, String(v)); continue; }
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : String(k));
+  return e;
+};
+const SEITE = 150;               // Threads pro Seite in der Liste
+const VERSTECKT = new Set(['inbox', 'unread', 'new', 'attachment', 'replied', 'passed', 'signed', 'encrypted']);
+const zustand = { query: 'tag:inbox', threads: [], gezeigt: 0, thread: null, msgs: [], meta: null, schreiben: null };
+
+async function api(pfad) {
+  const r = await fetch(pfad, { headers: { 'Accept': 'application/json' } });
+  if (!r.ok) {
+    let t = ''; try { t = (await r.json()).error || ''; } catch { }
+    throw new Error(t || `${r.status} ${r.statusText}`);
+  }
+  return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
+}
+
+/* ---------- Ansicht (Handy: eine Spalte, Reiter unten) ---------- */
+const schmal = matchMedia('(max-width: 760px)');
+function ansicht(name, push = true) {
+  if (!schmal.matches) { if (name === 'ki') kiSchublade(true); return; }
+  if (document.body.dataset.ansicht === name) return;
+  document.body.dataset.ansicht = name;
+  for (const b of document.querySelectorAll('#reiter button')) b.setAttribute('aria-selected', b.dataset.ansicht === name);
+  if (push) history.pushState({ ansicht: name, thread: zustand.thread }, '');
+}
+addEventListener('popstate', e => {
+  const s = e.state || {};
+  if (schmal.matches) ansicht(s.ansicht || 'liste', false);
+});
+for (const b of document.querySelectorAll('[data-ansicht]')) if (b.tagName === 'BUTTON') b.addEventListener('click', () => ansicht(b.dataset.ansicht));
+function kiSchublade(auf) { document.body.classList.toggle('ki-offen', auf); if (auf) setTimeout(() => $('#ki-text').focus(), 50); }
+$('#ki-auf').addEventListener('click', () => kiSchublade(!document.body.classList.contains('ki-offen')));
+$('#ki-zu').addEventListener('click', () => kiSchublade(false));
+
+/* ---------- Hilfen ---------- */
+function name(addr) {
+  if (!addr) return '';
+  const m = addr.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>/);
+  return (m && m[1].trim()) || (m ? m[2] : addr).replace(/@.*/, '');
+}
+function wann(ts) {
+  const d = new Date(ts * 1000), jetzt = new Date();
+  if (d.toDateString() === jetzt.toDateString()) return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const tage = (jetzt - d) / 864e5;
+  if (tage < 6) return d.toLocaleDateString('de-DE', { weekday: 'short' });
+  if (d.getFullYear() === jetzt.getFullYear()) return d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
+  return d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', year: '2-digit' });
+}
+const initial = s => (name(s) || '?').trim().charAt(0).toUpperCase();
+
+/* ---------- Links: Suchen, Tags, Liste ---------- */
+async function ladeMeta() {
+  try {
+    const m = zustand.meta = await api('/casa/api/meta');
+    $('#nurlesen').hidden = !m.nurLesen;
+    const box = $('#suchen'); box.replaceChildren();
+    for (const s of m.suchen) box.append(el('button', { class: 'chip', type: 'button', 'data-query': s.query, 'aria-pressed': s.query === zustand.query, onclick: () => suche(s.query) },
+      s.name, s.anzahl ? el('span', { class: 'n' }, s.anzahl) : null));
+    if (m.tags.length) {
+      box.append(el('button', { class: 'chip', type: 'button', id: 'tags-auf', 'aria-expanded': 'false', onclick: e => {
+        const t = $('#tags'); const offen = t.classList.toggle('offen'); e.currentTarget.setAttribute('aria-expanded', offen);
+      } }, 'Tags ▾'));
+      $('#tags').replaceChildren(...m.tags.map(t => el('button', { class: 'chip', type: 'button', 'data-query': `tag:${t}`, onclick: () => suche(`tag:${t}`) }, t)));
+    }
+  } catch (e) { console.warn('meta', e); }
+}
+function markiereSuche() {
+  for (const c of document.querySelectorAll('#suchen .chip[data-query], #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
+}
+async function suche(q) {
+  zustand.query = q; $('#suche').value = q; markiereSuche();
+  const ul = $('#threads');
+  ul.replaceChildren(el('li', { class: 'leer' }, 'Lade …'));
+  try {
+    const r = await api('/api/query/?query=' + encodeURIComponent(q));
+    zustand.threads = r.flat(Infinity);          // Gruppen (grp:) flach zeigen
+    zustand.gezeigt = 0; ul.replaceChildren();
+    if (!zustand.threads.length) { ul.append(el('li', { class: 'leer' }, 'Keine Treffer.')); return; }
+    zeigeMehr();
+    $('#liste-scroll').scrollTop = 0;
+  } catch (e) { ul.replaceChildren(el('li', { class: 'fehler' }, 'Suche fehlgeschlagen: ' + e.message)); }
+}
+function zeigeMehr() {
+  const ul = $('#threads');
+  ul.querySelector('.mehr-li')?.remove();
+  const bis = Math.min(zustand.threads.length, zustand.gezeigt + SEITE);
+  for (let i = zustand.gezeigt; i < bis; i++) ul.append(threadZeile(zustand.threads[i]));
+  zustand.gezeigt = bis;
+  const rest = zustand.threads.length - bis;
+  if (rest > 0) ul.append(el('li', { class: 'mehr-li' }, el('button', { class: 'mehr', type: 'button', onclick: zeigeMehr }, `${Math.min(rest, SEITE)} weitere von ${rest}`)));
+}
+function threadZeile(t) {
+  const neu = t.tags.includes('unread');
+  const tags = t.tags.filter(x => !VERSTECKT.has(x) && !x.startsWith('grp:') && !x.startsWith('due:')).slice(0, 4);
+  return el('li', {}, el('button', { class: 'thr' + (neu ? ' neu' : ''), type: 'button', 'data-thread': t.thread_id, 'aria-current': t.thread_id === zustand.thread, onclick: () => oeffne(t.thread_id) },
+    el('div', { class: 'z1' }, el('span', { class: 'wer' }, t.authors.map(name).filter(Boolean).slice(0, 3).join(', ') || '—'), el('span', { class: 'wann' }, wann(t.newest_date))),
+    el('div', { class: 'betreff' }, t.subject),
+    (tags.length || t.total_messages > 1 || t.tags.includes('attachment')) ? el('div', { class: 'z3' },
+      t.total_messages > 1 ? el('span', { class: 'pill anz' }, t.total_messages) : null,
+      t.tags.includes('attachment') ? el('span', { class: 'pill', title: 'Anhang' }, '📎') : null,
+      tags.map(x => el('span', { class: 'pill' }, x))) : null));
+}
+$('#suche').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const q = e.target.value.trim(); if (q) suche(q); } });
+
+/* ---------- Mitte: Unterhaltung ---------- */
+async function oeffne(tid, push = true) {
+  zustand.thread = tid; zustand.schreiben = null;
+  for (const b of document.querySelectorAll('.thr')) b.setAttribute('aria-current', b.dataset.thread === tid);
+  const box = $('#mail-scroll');
+  box.replaceChildren(el('div', { class: 'leer' }, 'Lade …'));
+  ansicht('mail', push);
+  try {
+    const msgs = zustand.msgs = await api('/api/thread/?thread=' + encodeURIComponent(tid));
+    const sichtbar = msgs.filter(m => !m.tags.includes('deleted'));
+    const liste = sichtbar.length ? sichtbar : msgs;
+    $('#mail-titel').textContent = liste[0]?.subject || '(kein Betreff)';
+    $('#mail-aktionen').hidden = false;
+    box.replaceChildren(...liste.map((m, i) => nachricht(m, i === liste.length - 1 || m.tags.includes('unread'))));
+    box.querySelector('.msg[open]:last-of-type')?.scrollIntoView({ block: 'start' });
+    if (liste.length === 1) box.scrollTop = 0;
+    kiKontext();
+  } catch (e) { box.replaceChildren(el('div', { class: 'fehler' }, 'Konnte nicht laden: ' + e.message)); }
+}
+function textMitZitaten(t) {
+  // Zitatblöcke (Zeilen mit ">") einklappen, Rest als Text.
+  const frag = el('div', { class: 'text' }), zeilen = (t || '').replace(/\r/g, '').split('\n');
+  let puffer = [], zitat = [];
+  const flushText = () => { if (puffer.length) { frag.append(puffer.join('\n') + '\n'); puffer = []; } };
+  const flushZitat = () => { if (zitat.length) { frag.append(el('details', {}, el('summary', {}, `Zitat (${zitat.length} Zeilen)`), zitat.join('\n'))); zitat = []; } };
+  for (const z of zeilen) { if (/^\s*>/.test(z)) { flushText(); zitat.push(z); } else { flushZitat(); puffer.push(z); } }
+  flushZitat(); flushText();
+  return frag;
+}
+function htmlRahmen(mid, bilder) {
+  // Mail-HTML im Sandbox-Iframe: kein JS, kein Same-Origin. Fremde Bilder nur auf Wunsch.
+  const f = el('iframe', { class: 'htmlrahmen', sandbox: 'allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', title: 'HTML-Ansicht' });
+  api('/api/message_html/?message=' + encodeURIComponent(mid)).then(html => {
+    const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: ${bilder ? 'https: http:' : ''}`;
+    f.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>body{margin:8px;font:15px/1.45 system-ui,sans-serif;color:#222;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>` + html;
+  }).catch(e => { f.replaceWith(el('div', { class: 'fehler' }, 'HTML nicht ladbar: ' + e.message)); });
+  return f;
+}
+function nachricht(m, offen) {
+  const mid = m.notmuch_id;
+  const an = [...(m.to || []), ...(m.cc || [])].map(name).join(', ');
+  const vorschau = (m.body['text/plain'] || '').replace(/\s+/g, ' ').slice(0, 120);
+  const inhalt = el('div', { class: 'inhalt' });
+  const d = el('details', { class: 'msg', open: offen, 'data-message': mid },
+    el('summary', {}, el('span', { class: 'av', 'aria-hidden': 'true' }, initial(m.from)),
+      el('span', { class: 'von' }, el('b', {}, name(m.from) || m.from), el('small', { class: 'an' }, 'an ' + (an || '—')), el('small', { class: 'vorschau' }, vorschau)),
+      el('span', { class: 'datum' }, new Date(m.date).toString() !== 'Invalid Date' ? new Date(m.date).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : m.date)),
+    inhalt);
+  let gebaut = false;
+  const baue = () => {
+    if (gebaut) return; gebaut = true;
+    const hatText = (m.body['text/plain'] || '').trim().length > 0;
+    let modus = hatText ? 'text' : (m.body['text/html'] ? 'html' : 'text');
+    const ziel = el('div');
+    const zeige = (bilder = false) => ziel.replaceChildren(modus === 'html' ? htmlRahmen(mid, bilder) : textMitZitaten(m.body['text/plain']));
+    if (m.body['text/html']) {
+      const sw = el('div', { class: 'umschalter' },
+        el('button', { class: 'knopf', type: 'button', onclick: () => { modus = modus === 'html' ? 'text' : 'html'; sw.firstChild.textContent = modus === 'html' ? 'Als Text' : 'Als HTML'; bild.hidden = modus !== 'html'; zeige(); } }, modus === 'html' ? 'Als Text' : 'Als HTML'));
+      const bild = el('button', { class: 'knopf', type: 'button', hidden: modus !== 'html', onclick: () => zeige(true) }, 'Bilder laden');
+      sw.append(bild); inhalt.append(sw);
+    }
+    inhalt.append(ziel); zeige();
+    const anh = (m.attachments || []).filter(a => a.filename);
+    if (anh.length) inhalt.append(el('div', { class: 'anh' }, anh.map((a, i) =>
+      el('a', { href: `/api/attachment/?message=${encodeURIComponent(mid)}&num=${i}`, target: '_blank', rel: 'noopener' }, '📎 ' + a.filename))));
+  };
+  if (offen) baue();
+  d.addEventListener('toggle', () => d.open && baue());
+  return d;
+}
+
+/* ---------- Schreiben (Oberfläche; Senden folgt nach der Backend-Härtung) ---------- */
+function schreiben(basis) {
+  zustand.schreiben = basis ? basis.notmuch_id : 'neu';
+  const re = basis ? (/^re:/i.test(basis.subject || '') ? basis.subject : 'Re: ' + (basis.subject || '')) : '';
+  const zitat = basis ? '\n\n' + (name(basis.from) || basis.from) + ' schrieb:\n' + (basis.body['text/plain'] || '').split('\n').map(z => '> ' + z).join('\n') : '';
+  $('#mail-titel').textContent = basis ? re : 'Neue Mail';
+  $('#mail-aktionen').hidden = true;
+  const gesperrt = zustand.meta?.nurLesen !== false;
+  $('#mail-scroll').replaceChildren(el('form', { class: 'schreiben', id: 'schreiben', onsubmit: e => e.preventDefault() },
+    el('label', {}, 'An', el('input', { name: 'to', type: 'text', value: basis ? (basis.reply_to?.[0] || basis.from) : '', autocomplete: 'off' })),
+    el('label', {}, 'Cc', el('input', { name: 'cc', type: 'text', autocomplete: 'off' })),
+    el('label', {}, 'Betreff', el('input', { name: 'subject', type: 'text', value: re })),
+    (() => { const t = el('textarea', { name: 'body' }); t.value = zitat; return t; })(),
+    el('div', { class: 'umschalter' },
+      el('button', { class: 'knopf primaer', type: 'submit', disabled: gesperrt, title: gesperrt ? 'Senden ist im Nur-Lesen-Modus aus' : null }, 'Senden'),
+      el('button', { class: 'knopf', type: 'button', onclick: () => zustand.thread ? oeffne(zustand.thread, false) : leer() }, 'Verwerfen')),
+    gesperrt ? el('p', { class: 'hinweis' }, 'Senden ist noch gesperrt, bis das Backend abgesichert ist.') : null));
+  ansicht('mail');
+  $('#schreiben textarea').setSelectionRange(0, 0);
+}
+function leer() {
+  zustand.thread = null; $('#mail-titel').textContent = 'Keine Mail gewählt'; $('#mail-aktionen').hidden = true;
+  $('#mail-scroll').replaceChildren($('#platzhalter') || el('div', { class: 'platzhalter' }, 'Links eine Unterhaltung wählen.'));
+}
+$('#neu').addEventListener('click', () => schreiben(null));
+$('#antworten').addEventListener('click', () => { const l = zustand.msgs.filter(m => !m.tags.includes('deleted')); if (l.length) schreiben(l[l.length - 1]); });
+$('#archivieren').addEventListener('click', () => kiSys('Archivieren ist im Nur-Lesen-Modus aus.'));
+
+/* ---------- Rechts: Assistent (Oberfläche, noch ohne Agent) ---------- */
+function kiKontext() {
+  const k = $('#ki-kontext');
+  const m = zustand.msgs[0];
+  k.replaceChildren(m ? el('span', { class: 'pill', title: 'Der Assistent bezieht sich auf diese Unterhaltung' }, '✉ ' + (m.subject || '(kein Betreff)')) : 'Kein Kontext');
+}
+function blase(art, text) { const v = $('#ki-verlauf'); v.append(el('div', { class: 'blase ' + art }, text)); v.parentElement.scrollTop = v.parentElement.scrollHeight; }
+const kiSys = t => blase('sys', t);
+function kiFrage(text) {
+  if (!text.trim()) return;
+  blase('ich', text);
+  setTimeout(() => blase('ki', 'Noch nicht verbunden. Sobald die Codeman-Anbindung steht, antworte ich hier.'), 300);
+}
+$('#ki-form').addEventListener('submit', e => { e.preventDefault(); const t = $('#ki-text'); kiFrage(t.value); t.value = ''; t.style.height = ''; });
+$('#ki-text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#ki-form').requestSubmit(); } });
+$('#ki-text').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px'; });
+for (const b of document.querySelectorAll('#ki-schnell [data-prompt]')) b.addEventListener('click', () => kiFrage(b.dataset.prompt));
+
+/* ---------- Tastatur (breit) ---------- */
+addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const zeilen = [...document.querySelectorAll('.thr')];
+  const i = zeilen.findIndex(b => b.dataset.thread === zustand.thread);
+  if (e.key === 'j' || e.key === 'ArrowDown') { const n = zeilen[i + 1] || zeilen[0]; if (n) { n.click(); n.scrollIntoView({ block: 'nearest' }); e.preventDefault(); } }
+  else if (e.key === 'k' || e.key === 'ArrowUp') { const n = zeilen[i - 1]; if (n) { n.click(); n.scrollIntoView({ block: 'nearest' }); e.preventDefault(); } }
+  else if (e.key === '/') { e.preventDefault(); $('#suche').focus(); $('#suche').select(); }
+  else if (e.key === 'r' && zustand.thread) { $('#antworten').click(); }
+  else if (e.key === 'a') { e.preventDefault(); if (schmal.matches) ansicht('ki'); else kiSchublade(true); $('#ki-text').focus(); }
+});
+
+history.replaceState({ ansicht: 'liste' }, '');
+ladeMeta();
+suche(zustand.query);
+</script>
+</body>
+</html>
