@@ -401,7 +401,7 @@ async function ladeMeta() {
     $('#kategorien').replaceChildren(...m.kategorien.map(k => el('button', { class: 'chip', type: 'button', 'data-query': k.query, title: k.hilfe, 'aria-pressed': k.query === zustand.query, onclick: () => suche(k.query) },
       k.name, k.anzahl ? el('span', { class: 'n' }, k.anzahl) : null)));
     zeigeThemen(m.themen);
-    if (!m.themen?.erzeugt || Date.now() / 1000 - m.themen.erzeugt > 6 * 3600) themenNeu(true);
+    if (!m.themen?.erzeugt) themenNeu(true);   // sonst erneuert der Morgenlauf (06:00) die Themen
     for (const s of ['#kat-wahl', '#auswahl-kat']) $(s).replaceChildren(el('option', { value: '' }, 'Kategorie …'), ...m.kategorien.map(k => el('option', { value: k.tag }, k.name)));
     markiereSuche();
     if (m.tags.length) {
@@ -844,7 +844,8 @@ function regelKarte(r) {
 function regelListe() {
   kiOeffnen();
   const rs = zustand.meta?.regeln || [];
-  if (!rs.length) { kiSys('Noch keine Regeln. Mail öffnen → „Regel“.'); return; }
+  const gel = zustand.meta?.gelernt || 0;
+  if (!rs.length) { kiSys(`Noch keine eigenen Regeln. Mail öffnen → „Regel“.${gel ? ` Dazu ${gel} gelernte Absender (Morgenlauf 06:00).` : ''}`); return; }
   const karte = zeigeKi(el('div', { class: 'ki-karte' }, el('h3', {}, `Regeln (${rs.length})`),
     el('div', { class: 'zeilen' }, rs.map(r => el('div', { class: 'vz' }, el('span', {}, r.aktiv === false ? '⏸' : '✓'),
       el('span', { title: r.query }, `${r.name}: ${[...r.plus.map(t => '+' + t), ...r.minus.map(t => '−' + t)].join(' ')}`),
@@ -852,7 +853,7 @@ function regelListe() {
         if (!confirm(`Regel „${r.name}“ löschen? Schon gesetzte Tags bleiben.`)) return;
         try { await post('/casa/api/regel/' + r.id, {}, 'DELETE'); e.target.closest('.vz').remove(); ladeMeta(); } catch (x) { kiSys('Fehler: ' + x.message); }
       } }, '✕')))),
-    el('div', { class: 'leise' }, 'Regeln greifen bei neuer Mail (alle 5 min), je Mail einmal.')));
+    el('div', { class: 'leise' }, `Regeln greifen bei neuer Mail (alle 5 min), je Mail einmal. Dazu ${gel} gelernte Absender: nur Kategorie, täglich 06:00 neu.`)));
   return karte;
 }
 

@@ -152,6 +152,22 @@ def normalisiere(db: notmuch2.Database, roh: Dict[str, Any]) -> Dict[str, Any]:
             "erklaerung": str(roh.get("erklaerung") or "")[:200], "treffer": treffer}
 
 
+ADRESSE_RE = re.compile(r"[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+")
+
+
+def gelernt() -> Dict[str, str]:
+    """Vom Morgenlauf gelernte Absender {adresse: kategorie} (morgens.py)."""
+    return _lies("gelernt.json", {}).get("absender", {})
+
+
+def gelernt_speichern(absender: Dict[str, str]) -> None:
+    kats = {k["tag"] for k in kategorien()}
+    sauber = {a: k for a, k in sorted(absender.items())
+              if ADRESSE_RE.fullmatch(a) and k in kats}
+    _schreib("gelernt.json", {"erzeugt": int(time.time()), "absender": dict(list(sauber.items())[:3000])})
+    _schreib("regeln.batch", batch_text(regeln()))
+
+
 def batch_text(liste: List[Dict[str, Any]]) -> str:
     zeilen = ["# erzeugt von mail_web/casa/regeln.py – nicht von Hand ändern"]
     for r in liste:
@@ -159,6 +175,12 @@ def batch_text(liste: List[Dict[str, Any]]) -> str:
             continue
         ops = " ".join([f"+{t}" for t in r["plus"]] + [f"-{t}" for t in r["minus"]])
         zeilen.append(f"{ops} -- tag:new and not tag:{MARKER} and ({r['query']})")
+    # Gelernte Absender: nur Kategorie, nur wenn noch keine gesetzt ist (Joes Regeln zuerst)
+    kats = {k["tag"] for k in kategorien()}
+    ohne = " or ".join(f"tag:{k}" for k in sorted(kats))
+    for adr, kat in gelernt().items():
+        if ADRESSE_RE.fullmatch(adr) and kat in kats:
+            zeilen.append(f'+{kat} -- tag:new and not tag:{MARKER} and not ({ohne}) and from:"{adr}"')
     zeilen.append(f"+{MARKER} -- tag:new and not tag:{MARKER}")
     return "\n".join(zeilen) + "\n"
 
