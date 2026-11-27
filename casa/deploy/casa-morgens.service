@@ -1,0 +1,10 @@
+[Unit]
+Description=Mail-App: Morgenlauf (Kategorien per lokalem Modell, Absender lernen, Themen)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/raid1/mail_web/casa
+ExecStart=/mnt/raid1/mail_web/.venv/bin/python morgens.py
+Nice=10
+TimeoutStartSec=1h

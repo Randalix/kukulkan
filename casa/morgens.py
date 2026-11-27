@@ -7,7 +7,9 @@
    kategorisiert notmuch (post-new-Hook) neue Mails dieser Absender ohne Modell.
 3. Themen für die Filterleiste neu erzeugen.
 
-Aufruf: python morgens.py [--max N] [--ohne-themen]     (Arbeitsverzeichnis casa/)
+Aufruf: python morgens.py [--max N] [--ohne-themen] [--nachsortieren]     (Arbeitsverzeichnis casa/)
+  --nachsortieren: stündlich tagsüber (casa-nachsortieren.timer) – nur neue Mails ohne Kategorie,
+  höchstens 2 Pakete, keine Themen; ohne offene Mails wird das Modell gar nicht gefragt.
 Log: CASA_CONFIG_DIR/morgens.log
 """
 import argparse
@@ -158,12 +160,17 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--max", type=int, default=2000, help="höchstens so viele Threads kategorisieren")
     ap.add_argument("--ohne-themen", action="store_true")
+    ap.add_argument("--nachsortieren", action="store_true")
     a = ap.parse_args(argv)
+    if a.nachsortieren:
+        a.max, a.ohne_themen = min(a.max, 2 * PAKET), True
     t0 = time.time()
     rc = 0
     try:
         n, fertig = kategorisieren(a.max)
-        log(f"Kategorien: {fertig} von {n} Unterhaltungen ohne Kategorie eingeordnet")
+        if a.nachsortieren and not n:
+            return 0          # nichts offen: kein Log-Eintrag, kein Lernlauf
+        log(f"{'Nachsortieren' if a.nachsortieren else 'Kategorien'}: {fertig} von {n} Unterhaltungen ohne Kategorie eingeordnet")
     except Exception as e:
         log(f"FEHLER Kategorisieren: {e}"); rc = 1
     try:
@@ -175,7 +182,7 @@ def main(argv=None) -> int:
             log(f"Themen: {themen()} neu")
         except Exception as e:
             log(f"FEHLER Themen: {e}"); rc = 1
-    log(f"Morgenlauf fertig ({time.time() - t0:.0f} s)")
+    log(f"{'Nachsortieren' if a.nachsortieren else 'Morgenlauf'} fertig ({time.time() - t0:.0f} s)")
     return rc
 
 

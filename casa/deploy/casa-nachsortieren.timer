@@ -1,0 +1,9 @@
+[Unit]
+Description=Mail-App: stündlich nachsortieren (07:20–23:20; 06:00 macht der Morgenlauf)
+
+[Timer]
+OnCalendar=*-*-* 07..23:20:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

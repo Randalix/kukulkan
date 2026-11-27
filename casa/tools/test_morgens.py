@@ -124,12 +124,23 @@ q = morgens.ohne_kategorie({k["tag"] for k in regeln.kategorien()})
 ok(int(nm("count", "--output=threads", q)) == 1, f"übrig nur einmal@ (Modell ordnet nicht ein) ({nm('count', '--output=threads', q).strip()})")
 ok(not {"news@news.example", "misch@x.example"} - set(regeln.gelernt()) or "misch@x.example" not in regeln.gelernt(), "uneiniger Absender wird nicht gelernt")
 
+print("Nachsortieren (stündlich)")
+anfragen.clear(); log_vorher = (tmp / "casa/morgens.log").read_text()
+nm("tag", "+newsletter", "--", f"id:{einmal}@test")        # nichts mehr offen
+ok(morgens.main(["--nachsortieren"]) == 0 and not anfragen and (tmp / "casa/morgens.log").read_text() == log_vorher,
+   "nichts offen: kein Modell-Aufruf, kein Log")
+neu3 = mail("Shop <shop@shop.example>", "Neu am Tag"); nm("new", "--quiet"); nm("tag", "-new", "--", "*")
+morgens.main(["--nachsortieren"])
+ok("shopping" in tags(neu3) and len(anfragen) == 1 and not any("aktuelle Themen" in a for a in anfragen), f"neue Mail eingeordnet, ohne Themen ({anfragen})")
+ok("Nachsortieren fertig" in (tmp / "casa/morgens.log").read_text(), "Log: Nachsortieren")
+
 print("Sicherheit")
 regeln.gelernt_speichern({'x@y.de") or (*': "newsletter", "ok@ok.de": "erfunden", "gut@gut.de": "info"})
 ok(regeln.gelernt() == {"gut@gut.de": "info"}, "unsaubere Adressen und fremde Tags verworfen")
 ok(morgens.lerne([("a@b.de", "info"), ("a@b.de", "info"), ("c@d.de", "info"), ("e@f.de", "info"), ("e@f.de", "social")])
    == {"a@b.de": "info"}, "lerne(): eindeutig und ≥ 2")
 print("Modell nicht erreichbar")
+mail("Fremd <fremd@x.example>", "Offen"); nm("new", "--quiet"); nm("tag", "-new", "--", "*")   # etwas Offenes
 os.environ["CASA_LLM_URL"] = "http://127.0.0.1:9/v1"
 r = subprocess.run([sys.executable, str(Path(morgens.__file__)), "--ohne-themen"], capture_output=True, text=True,
                    env=dict(os.environ, CASA_LLM_TIMEOUT="2"), cwd=Path(morgens.__file__).parent)

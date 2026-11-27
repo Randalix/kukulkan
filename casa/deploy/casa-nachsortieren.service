@@ -1,0 +1,12 @@
+[Unit]
+Description=Mail-App: Nachsortieren tagsüber (nur neue Mails ohne Kategorie, lokales Modell)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# nicht parallel zum Morgenlauf: dann diesmal überspringen (Conflicts= würde ihn beenden)
+ExecCondition=/bin/sh -c '! systemctl --user is-active -q casa-morgens.service'
+WorkingDirectory=/mnt/raid1/mail_web/casa
+ExecStart=/mnt/raid1/mail_web/.venv/bin/python morgens.py --nachsortieren
+Nice=10
+TimeoutStartSec=20min
