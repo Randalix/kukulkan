@@ -271,7 +271,7 @@
   <button class="knopf" type="button" data-aktion="archiv" title="e">Archiv</button>
   <button class="knopf" type="button" data-aktion="gelesen" title="Shift+I">Gelesen</button>
   <button class="knopf" type="button" data-aktion="ungelesen" title="Shift+U">Ungelesen</button>
-  <button class="knopf" type="button" data-aktion="unwichtig" title="-">Unwichtig</button>
+  <button class="knopf" type="button" data-aktion="unwichtig" title="Aus „Wichtig“ sortieren (-)">Sortieren</button>
   <button class="knopf" type="button" data-aktion="spam" title="!">Spam</button>
   <button class="knopf" type="button" data-aktion="kein_spam" id="auswahl-keinspam" hidden>Kein Spam</button>
   <select id="auswahl-kat" aria-label="Kategorie für die Auswahl"><option value="">Kategorie …</option></select>
@@ -302,7 +302,7 @@
         <select id="kat-wahl" aria-label="Kategorie dieser Unterhaltung"><option value="">Kategorie …</option></select>
         <button class="knopf" type="button" id="antworten" title="Antworten (r)"><span class="ic">↩</span><span class="txt">Antworten</span></button>
         <button class="knopf" type="button" id="archivieren" title="Aus dem Posteingang nehmen (e)"><span class="ic">✓</span><span class="txt">Archiv</span></button>
-        <button class="knopf" type="button" id="unwichtig-knopf" title="Nicht wichtig – Assistent schlägt eine Regel vor (-)"><span class="ic">↓</span><span class="txt">Unwichtig</span></button>
+        <button class="knopf" type="button" id="unwichtig-knopf" title="Aus „Wichtig“ sortieren – Assistent schlägt eine Regel vor (-)"><span class="ic">↓</span><span class="txt">Sortieren</span></button>
         <button class="knopf" type="button" id="spam-knopf" title="Als Spam markieren (!)"><span class="ic">⚠</span><span class="txt">Spam</span></button>
       </div>
     </div>
@@ -551,7 +551,7 @@ function threadZeile(t) {
       el('span', { class: 'wann' }, wann(t.newest_date))),
     el('span', { class: 'aktionen' }, /\btag:spam\b/.test(zustand.query)
       ? knopf('Kein Spam', 'kein_spam', 'Zurück in den Posteingang')
-      : [knopf('Archiv', 'archiv', 'Aus dem Posteingang (e)'), neu ? knopf('Gelesen', 'gelesen', 'Als gelesen markieren (Shift+I)') : knopf('Ungelesen', 'ungelesen', 'Als ungelesen markieren (Shift+U)'), t.tags.includes('unwichtig') ? null : knopf('Unwichtig', 'unwichtig', 'Nicht wichtig – Assistent schlägt eine Regel vor (-)'), knopf('Spam', 'spam', 'Als Spam markieren (!)')]));
+      : [knopf('Archiv', 'archiv', 'Aus dem Posteingang (e)'), neu ? knopf('Gelesen', 'gelesen', 'Als gelesen markieren (Shift+I)') : knopf('Ungelesen', 'ungelesen', 'Als ungelesen markieren (Shift+U)'), t.tags.includes('unwichtig') ? null : knopf('Sortieren', 'unwichtig', 'Aus „Wichtig“ sortieren – Assistent schlägt eine Regel vor (-)'), knopf('Spam', 'spam', 'Als Spam markieren (!)')]));
   wischen(li, t);
   vorschauAn(li, tid);
   return li;
@@ -631,7 +631,7 @@ function toast(text, knoepfe = [], dauer = 6000) {
 
 // Feste Aktionen, wie im Server (casa/regeln.py AKTIONEN)
 const AKT = { archiv: [[], ['inbox']], gelesen: [[], ['unread']], ungelesen: [['unread'], []], spam: [['spam'], ['inbox', 'unread']], kein_spam: [['inbox', 'kein-spam'], ['spam']], unwichtig: [['unwichtig'], []] };
-const AKT_TEXT = { archiv: 'archiviert', gelesen: 'gelesen', ungelesen: 'ungelesen', spam: 'als Spam markiert', kein_spam: 'zurück im Posteingang', unwichtig: 'als unwichtig markiert' };
+const AKT_TEXT = { archiv: 'archiviert', gelesen: 'gelesen', ungelesen: 'ungelesen', spam: 'als Spam markiert', kein_spam: 'zurück im Posteingang', unwichtig: 'aus „Wichtig“ sortiert' };
 function passtNoch(t) {   // gehört der Thread nach der Aktion noch zur aktuellen Suche?
   const q = zustand.query;
   const verlangt = tag => new RegExp(`(^|[\\s(])tag:${tag}\\b`).test(q) && !new RegExp(`not\\s+tag:${tag}\\b`).test(q);

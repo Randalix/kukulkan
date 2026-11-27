@@ -123,7 +123,7 @@ try:
         p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.5)
         # Unwichtig: Zeile fällt aus „Wichtig“, bleibt im Posteingang, Assistent schlägt Regel vor
         z = p.locator('.zeile').nth(1); utid = z.get_attribute('data-thread'); n0 = p.locator('.zeile').count()
-        z.hover(); z.locator('.aktionen button:text-is("Unwichtig")').click()
+        z.hover(); z.locator('.aktionen button:text-is("Sortieren")').click()
         p.wait_for_selector('#karte-regel', timeout=10000)
         ut = nm('search', '--exclude=false', '--output=tags', f'thread:{utid}').split()
         ok('unwichtig' in ut and 'inbox' in ut, f'Unwichtig: +unwichtig, bleibt im Posteingang ({ut})')
