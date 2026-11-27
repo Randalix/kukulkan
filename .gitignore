@@ -1,0 +1,6 @@
+# casa (downstream): lokale Umgebung
+.venv/
+.build-deps/
+__pycache__/
+server/test/mails/.notmuch/
+server/test/mails/.notmuch-config
