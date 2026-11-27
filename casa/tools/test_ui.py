@@ -231,6 +231,7 @@ try:
         kopf = p.locator('.msg[open] summary .von').last.inner_text()
         ok(re.search(r'<[^>]+@[^>]+>', kopf) and re.search(r'an .*@', kopf), f'Mail-Kopf zeigt volle Adressen ({kopf[:90]!r})')
         ok('@' in p.locator('#antwort-an').inner_text(), f'Blase zeigt die volle Adresse ({p.locator("#antwort-an").inner_text()})')
+        ok(p.evaluate("antwortAn({tags:['sent'], to:['a@x.de'], from:'ich <ich@y.de>'})") == 'a@x.de' and p.evaluate("antwortAn({tags:[], reply_to:['r@x.de'], from:'b@x.de'})") == 'r@x.de', 'Antwort auf eigene Mail geht an den Empfänger')
         # Antwort-Blase unten in der Mail-Spalte
         bl = p.locator('#antwort')
         ok(bl.is_visible() and 'offen' not in bl.get_attribute('class') and bl.bounding_box()['height'] < 60, f'Antwort-Blase zu: eine Zeile ({bl.bounding_box()["height"]:.0f}px)')

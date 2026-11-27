@@ -847,7 +847,7 @@ function schreiben(basis) {
   $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
   const gesperrt = zustand.meta?.nurLesen !== false;
   $('#mail-scroll').replaceChildren(el('form', { class: 'schreiben', id: 'schreiben', onsubmit: e => e.preventDefault() },
-    el('label', {}, 'An', el('input', { name: 'to', type: 'text', value: basis ? (basis.reply_to?.[0] || basis.from) : '', autocomplete: 'off' })),
+    el('label', {}, 'An', el('input', { name: 'to', type: 'text', value: basis ? antwortAn(basis) : '', autocomplete: 'off' })),
     el('label', {}, 'Cc', el('input', { name: 'cc', type: 'text', autocomplete: 'off' })),
     el('label', {}, 'Betreff', el('input', { name: 'subject', type: 'text', value: re })),
     (() => { const t = el('textarea', { name: 'body' }); t.value = zitat; return t; })(),
@@ -861,14 +861,16 @@ function schreiben(basis) {
 }
 /* Antwort-Blase: Entwurf je Unterhaltung (im Speicher), Strg+Enter sendet, Esc klappt zu */
 const entwuerfe = new Map();
+// Antwort-Ziel: bei eigener (gesendeter) Mail deren Empfänger, sonst Reply-To bzw. Absender
+const antwortAn = m => (m.tags.includes('sent') && m.to?.length ? m.to.join(', ') : (m.reply_to?.[0] || m.from));
 const letzteMail = () => { const l = zustand.msgs.filter(m => !m.tags.includes('deleted')); return l[l.length - 1]; };
 function antwortHoehe() { const t = $('#antwort-text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, innerHeight * 0.45) + 'px'; }
 function antwortZeigen() {
   const f = $('#antwort'), m = zustand.thread && !zustand.schreiben ? letzteMail() : null;
   f.hidden = !m; if (!m) return;
-  const an = m.reply_to?.[0] || m.from;
-  $('#antwort-an').textContent = 'An ' + voll(an);
-  $('#antwort-text').placeholder = `${name(an) || an} antworten …`;
+  const an = antwortAn(m);
+  $('#antwort-an').textContent = 'An ' + an.split(/,\s*/).map(voll).join(', ');
+  $('#antwort-text').placeholder = `${name(an.split(',')[0]) || an} antworten …`;
   $('#antwort-text').value = entwuerfe.get(zustand.thread) || '';
   const gesperrt = zustand.meta?.nurLesen !== false;
   $('#antwort-senden').disabled = gesperrt;
