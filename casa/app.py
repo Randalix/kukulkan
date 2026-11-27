@@ -12,6 +12,7 @@ prüfen Origin. Der Assistent (casa/ki.py) macht nur Vorschläge; angewendet wir
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -75,6 +76,7 @@ def create_app():
                                    "replied", "passed", "signed", "encrypted", regeln.MARKER))
         return jsonify({"suchen": suchen, "kategorien": kats, "tags": tags,
                         "nurLesen": nur_lesen, "regeln": regeln.regeln(),
+                        "themen": regeln.themen(),
                         "modell": ki.MODELL,
                         "konten": [a.get("email") for a in g["accounts"]]})
 
@@ -175,6 +177,26 @@ def create_app():
         if not regeln.loesche(rid):
             abort(404)
         return jsonify({"ok": True})
+
+    @app.route("/casa/api/themen", methods=["POST"])
+    def themen_erzeugen():
+        """Lässt das Modell aktuelle Themen bilden. Eingabe: die neuesten 400 Inbox-Mails,
+        gruppiert nach Absender-Domain (echte Adressen, damit from:-Queries stimmen)."""
+        db = kukulkan.get_db()
+        gruppen: dict = {}
+        for _, msg in zip(range(400), db.messages("tag:inbox", sort=kukulkan.notmuch2.Database.SORT.NEWEST_FIRST)):
+            von = kukulkan.get_header(msg, "from") or ""
+            adr = (re.search(r"[\w.+-]+@([\w-]+\.)*([\w-]+\.[\w-]+)", von) or [None])[0] or von
+            dom = adr.split("@")[-1].lower()
+            g = gruppen.setdefault(dom, {"domain": dom, "n": 0, "adressen": set(), "betreffs": []})
+            g["n"] += 1
+            g["adressen"].add(adr.lower())
+            b = kukulkan.get_header(msg, "subject") or ""
+            if len(g["betreffs"]) < 3 and b not in g["betreffs"]:
+                g["betreffs"].append(b)
+        top = sorted(gruppen.values(), key=lambda g: -g["n"])[:45]
+        roh = ki.themen(top, regeln.kategorien())
+        return jsonify(regeln.themen_speichern(db, roh))
 
     @app.route("/casa/api/chat", methods=["POST"])
     def chat():

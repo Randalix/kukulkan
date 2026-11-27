@@ -38,7 +38,10 @@ class FakeLLM(BaseHTTPRequestHandler):
             for t in ['Fake', '-Antwort', f' (Kontext: {"ja" if "<<<MAIL" in sys_ else "nein"})']:
                 self.wfile.write(b'data: ' + json.dumps({'choices': [{'delta': {'content': t}}]}).encode() + b'\n\n')
             self.wfile.write(b'data: [DONE]\n\n'); return
-        if 'sortierst' in sys_:
+        if 'aktuelle Themen' in sys_:
+            out = {'themen': [{'name': 'Notmuch-Liste', 'query': 'subject:notmuch'}, {'name': 'Verboten', 'query': 'tag:inbox'},
+                              {'name': 'Leer', 'query': 'from:niemand@nirgends.example'}, {'name': 'Kaputt', 'query': 'from:a) or (*'}]}
+        elif 'sortierst' in sys_:
             nrs = re.findall(r'^(\d+) \|', nutzer, re.M)
             out = {n: ('newsletter' if int(n) % 2 == 0 else 'erfunden') for n in nrs}
         else:
@@ -51,7 +54,8 @@ llm = ThreadingHTTPServer(('127.0.0.1', 0), FakeLLM)
 threading.Thread(target=llm.serve_forever, daemon=True).start()
 
 env = dict(os.environ, NOTMUCH_CONFIG=str(conf), XDG_CONFIG_HOME=str(tmp / 'xdg'), HOME=str(tmp),
-           CASA_LLM_URL=f'http://127.0.0.1:{llm.server_address[1]}/v1', CASA_CONFIG_DIR=str(tmp / 'casa'))
+           CASA_LLM_URL=f'http://127.0.0.1:{llm.server_address[1]}/v1', CASA_CONFIG_DIR=str(tmp / 'casa'),
+           CASA_THEMEN_ZEITRAUM='date:1970..')
 subprocess.run(['notmuch', 'new', '--quiet'], env=env, check=True)
 nm = lambda *a: subprocess.run(['notmuch', *a], env=env, check=True, capture_output=True, text=True).stdout
 
@@ -120,7 +124,20 @@ try:
         p.wait_for_function("() => [...document.querySelectorAll('.blase.ki')].pop()?.textContent.includes('Kontext')")
         ok(p.locator('.blase.ich').last.inner_text() == 'Hallo', 'Assistent: Frage erscheint')
         ok(p.locator('.blase.ki').last.inner_text() == 'Fake-Antwort (Kontext: ja)', 'Chat streamt Antwort mit Mail-Kontext')
-        ok(p.locator('#kategorien .chip').count() == 8, 'Kategorien-Chips links')
+        ok(p.locator('#kategorien .chip').count() == 8, 'Kategorien-Chips in der Filterleiste')
+        # Filterleiste oben über volle Breite, Spalten als freistehende Blöcke
+        f = p.locator('#filter').bounding_box(); app = p.locator('#app').bounding_box(); li = p.locator('#liste').bounding_box()
+        ok(f['width'] > 1440 - 40 and f['y'] + f['height'] <= li['y'], f'Filterleiste oben, volle Breite ({f["width"]:.0f}px)')
+        ok(p.locator('#liste').evaluate('e => parseFloat(getComputedStyle(e).borderTopLeftRadius)') >= 12 and
+           p.locator('#mail').bounding_box()['x'] - (li['x'] + li['width']) >= 10, 'Spalten als abgerundete Blöcke mit Abstand')
+        # Themen: automatisch erzeugt, ungültige/leere verworfen, Klick filtert
+        p.wait_for_selector('#themen .chip')
+        ok(p.locator('#themen .chip').count() == 1, f'Themen geprüft ({p.locator("#themen .chip").all_inner_texts()})')
+        p.locator('#themen .chip').first.click(); p.wait_for_selector('.thr')
+        ok('subject:notmuch' in p.input_value('#suche') and p.locator('#themen .chip[aria-pressed="true"]').count() == 1, 'Thema filtert die Liste')
+        if bilder: p.screenshot(path=str(bilder / 'breit-themen.png'))
+        p.click('#themen-neu'); p.wait_for_function("() => !document.querySelector('#themen-neu').hasAttribute('aria-busy')")
+        ok(json.loads((tmp / 'casa/themen.json').read_text())['themen'][0]['name'] == 'Notmuch-Liste', 'Themen neu erzeugt und abgelegt')
         # Sortieren → Vorschläge (unbekannte Tags fallen raus) → Übernehmen
         p.fill('#suche', 'tag:inbox'); p.press('#suche', 'Enter'); p.wait_for_selector('.thr')
         p.click('#ki-sortieren'); p.wait_for_selector('#karte-sortieren')
@@ -176,9 +193,11 @@ try:
         p = neue_seite(b, 412, 900)
         ok(p.locator('#liste').is_visible() and not p.locator('#mail').is_visible(), 'nur Übersicht sichtbar')
         ok(p.locator('#reiter').is_visible(), 'Reiter unten sichtbar')
+        ok(p.locator('#filter').is_visible(), 'Filterleiste über der Liste')
         if bilder: p.screenshot(path=str(bilder / 'handy-liste.png'))
         p.locator('.thr').first.click(); p.wait_for_selector('.msg[open]')
         ok(p.locator('#mail').is_visible() and not p.locator('#liste').is_visible(), 'Tippen öffnet die Mail-Ansicht')
+        ok(not p.locator('#filter').is_visible(), 'Filterleiste in der Mail-Ansicht weg (Platz)')
         if bilder: p.screenshot(path=str(bilder / 'handy-mail.png'))
         p.go_back(); time.sleep(0.3)
         ok(p.locator('#liste').is_visible(), 'Zurück (Browser) führt zur Liste')

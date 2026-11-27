@@ -67,6 +67,35 @@ def regeln() -> List[Dict[str, Any]]:
     return _lies("regeln.json", [])
 
 
+THEMEN_ZEITRAUM = os.getenv("CASA_THEMEN_ZEITRAUM", "date:6w..")   # Themen sind „aktuell“
+
+
+def themen() -> Dict[str, Any]:
+    return _lies("themen.json", {"erzeugt": 0, "themen": []})
+
+
+def themen_speichern(db: notmuch2.Database, roh: List[Dict[str, str]]) -> Dict[str, Any]:
+    """Prüft Modell-Themen (Query gültig, keine tag:/date:, Treffer > 0) und legt sie ab."""
+    aus, gesehen = [], set()
+    for t in roh:
+        q = t["query"]
+        if re.search(r"\b(tag|date|path|folder|id|thread|lastmod):", q, re.I):
+            continue
+        try:
+            pruefe_query(db, q)
+            voll = f"({q}) and {THEMEN_ZEITRAUM}"
+            n = db.count_threads(f"{voll} and tag:inbox")
+        except (RegelFehler, notmuch2.NotmuchError):
+            continue
+        if n < 1 or voll in gesehen:
+            continue
+        gesehen.add(voll)
+        aus.append({"name": t["name"], "query": voll, "treffer": n})
+    daten = {"erzeugt": int(time.time()), "themen": aus[:8]}
+    _schreib("themen.json", daten)
+    return daten
+
+
 def pruefe_tags(tags: Iterable[str]) -> List[str]:
     aus = []
     for t in tags:

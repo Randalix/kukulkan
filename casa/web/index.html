@@ -17,9 +17,22 @@
   .nurlesen { font-size: 12px; color: var(--leise); border: 1px solid var(--linie); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
 
   /* Drei Spalten */
-  #app { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--spalte-l) minmax(0, 1fr) var(--spalte-r); }
-  .spalte { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--rand); background: var(--bg); }
-  .spalte:last-child { border-right: 0; }
+  /* Freistehende Blöcke wie auf der Startseite */
+  .block { background: color-mix(in srgb, var(--papier2) 70%, var(--papier)); border: 1px solid var(--linie); border-radius: 16px; }
+  #app { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--spalte-l) minmax(0, 1fr) var(--spalte-r); gap: 14px; padding: 0 14px 14px; }
+  .spalte { min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: color-mix(in srgb, var(--papier2) 70%, var(--papier)); border: 1px solid var(--linie); border-radius: 16px; }
+
+  /* Filterleiste oben, volle Breite */
+  #filter { flex: none; margin: 0 14px 14px; padding: 8px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  #filter .gruppe { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  #filter .chips { flex-wrap: wrap; }
+  #filter { column-gap: 22px; }
+  #filter .gtitel { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--leise); white-space: nowrap; }
+  #filter .chips { padding: 0; border: 0; overflow: visible; }
+  #filter .chip { font-size: 14px; padding: 5px 12px; }
+  #themen-neu[aria-busy="true"] { animation: dreh 1s linear infinite; }
+  @keyframes dreh { to { transform: rotate(360deg); } }
+  #themen .leise { font-size: 13px; color: var(--leise); white-space: nowrap; }
   .kopf { flex: none; padding: 10px 12px; border-bottom: 1px solid var(--rand); display: flex; gap: 8px; align-items: center; }
   .kopf h2 { margin: 0; font: 600 15px/1.2 var(--serif); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
@@ -31,12 +44,12 @@
   .chip { flex: none; border: 1px solid var(--linie); background: var(--karte); border-radius: 999px; padding: 4px 10px; font-size: 13px; white-space: nowrap; }
   .chip[aria-pressed="true"] { background: var(--akzent); border-color: var(--akzent); color: var(--akzent-text); }
   .chip .n { opacity: .75; margin-left: 4px; font-variant-numeric: tabular-nums; }
-  .tags { padding: 0 12px 8px; display: none; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--rand); }
+  .tags { flex: none; margin: -6px 14px 14px; padding: 8px 12px; display: none; flex-wrap: wrap; gap: 6px; max-height: 30vh; overflow: auto; }
   .tags.offen { display: flex; }
   .tags .chip { font-size: 12px; padding: 2px 8px; }
   .liste { list-style: none; margin: 0; padding: 0; }
   .thr { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--rand); background: transparent; padding: 10px 12px 10px 18px; position: relative; }
-  .thr:hover { background: var(--papier2); }
+  .thr:hover { background: var(--karte); }
   .thr[aria-current="true"] { background: var(--tag); }
   .thr.neu::before { content: ""; position: absolute; left: 7px; top: 16px; width: 6px; height: 6px; border-radius: 50%; background: var(--akzent); }
   .thr .z1 { display: flex; gap: 8px; align-items: baseline; }
@@ -120,7 +133,7 @@
   /* Mittel: Liste + Mail, KI als Schublade */
   @media (max-width: 1180px) {
     #app { grid-template-columns: var(--spalte-l) minmax(0, 1fr); }
-    #ki { position: fixed; right: 0; top: 0; bottom: 0; width: min(600px, 94vw); z-index: 60; box-shadow: -8px 0 24px var(--schatten); transform: translateX(105%); transition: transform .2s ease; border-left: 1px solid var(--rand); }
+    #ki { position: fixed; right: 0; top: 0; bottom: 0; width: min(600px, 94vw); z-index: 60; box-shadow: -8px 0 24px var(--schatten); transform: translateX(105%); transition: transform .2s ease; border-radius: 16px 0 0 16px; }
     body.ki-offen #ki { transform: none; }
     .nur-breit { display: none !important; }
   }
@@ -129,8 +142,13 @@
   /* Schmal (Handy): eine Spalte, Reiter unten */
   @media (max-width: 760px) {
     :root { --unten: calc(56px + env(safe-area-inset-bottom)); }
-    #app { display: block; position: relative; padding-bottom: var(--unten); }
-    .spalte { position: absolute; inset: 0 0 var(--unten) 0; border: 0; }
+    #app { display: block; position: relative; padding: 0 0 var(--unten); }
+    .spalte { position: absolute; inset: 0 0 var(--unten) 0; border: 0; border-radius: 0; }
+    #filter { margin: 0; border-radius: 0; border-width: 1px 0; padding: 6px 10px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    #filter .gruppe, #filter .chips { flex-wrap: nowrap; flex: none; }
+    #filter .gruppe + .gruppe { border-left: 1px solid var(--linie); padding-left: 10px; }
+    .tags { margin: 0; border-radius: 0; border-width: 0 0 1px; }
+    body:not([data-ansicht="liste"]) #filter, body:not([data-ansicht="liste"]) #tags { display: none !important; }
     #ki { position: absolute; inset: 0 0 var(--unten) 0; width: auto; transform: none; box-shadow: none; transition: none; z-index: auto; }
     body:not([data-ansicht="liste"]) #liste,
     body:not([data-ansicht="mail"]) #mail,
@@ -154,6 +172,14 @@
   <button class="casa-thema" type="button"></button>
 </header>
 
+<nav id="filter" class="block" aria-label="Filter">
+  <div class="gruppe"><span class="gtitel">Ansicht</span><div class="chips" id="suchen" role="toolbar" aria-label="Gespeicherte Suchen"></div></div>
+  <div class="gruppe"><span class="gtitel">Kategorien</span><div class="chips" id="kategorien" role="toolbar" aria-label="Kategorien im Posteingang"></div></div>
+  <div class="gruppe"><span class="gtitel">✦ Themen</span><div class="chips" id="themen" role="toolbar" aria-label="Aktuelle Themen (vom Assistenten)"></div>
+    <button class="chip" type="button" id="themen-neu" title="Themen neu erzeugen (lokales Modell)" aria-label="Themen neu erzeugen">↻</button></div>
+</nav>
+<div class="tags block" id="tags" aria-label="Tags"></div>
+
 <main id="app">
   <!-- Links: Übersicht -->
   <section class="spalte" id="liste" aria-label="Übersicht">
@@ -161,9 +187,6 @@
       <input id="suche" type="search" placeholder="Suchen (notmuch: from:, tag:, date:…)" autocomplete="off" enterkeyhint="search" aria-label="Suche">
       <button class="knopf" id="neu" type="button" title="Neue Mail">✎</button>
     </div>
-    <div class="chips" id="suchen" role="toolbar" aria-label="Gespeicherte Suchen"></div>
-    <div class="chips" id="kategorien" role="toolbar" aria-label="Kategorien im Posteingang"></div>
-    <div class="tags" id="tags" aria-label="Tags"></div>
     <div class="scroll" id="liste-scroll">
       <ul class="liste" id="threads"></ul>
     </div>
@@ -296,6 +319,8 @@ async function ladeMeta() {
     $('#ki-modell').textContent = 'lokal · ' + (m.modell || '').replace(/-dense$/, '');
     $('#kategorien').replaceChildren(...m.kategorien.map(k => el('button', { class: 'chip', type: 'button', 'data-query': k.query, title: k.hilfe, 'aria-pressed': k.query === zustand.query, onclick: () => suche(k.query) },
       k.name, k.anzahl ? el('span', { class: 'n' }, k.anzahl) : null)));
+    zeigeThemen(m.themen);
+    if (!m.themen?.erzeugt || Date.now() / 1000 - m.themen.erzeugt > 6 * 3600) themenNeu(true);
     $('#kat-wahl').replaceChildren(el('option', { value: '' }, 'Kategorie …'), ...m.kategorien.map(k => el('option', { value: k.tag }, k.name)));
     if (m.tags.length) {
       box.append(el('button', { class: 'chip', type: 'button', id: 'tags-auf', 'aria-expanded': 'false', onclick: e => {
@@ -306,8 +331,24 @@ async function ladeMeta() {
   } catch (e) { console.warn('meta', e); }
 }
 function markiereSuche() {
-  for (const c of document.querySelectorAll('#suchen .chip[data-query], #kategorien .chip, #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
+  for (const c of document.querySelectorAll('#suchen .chip[data-query], #kategorien .chip, #themen .chip, #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
 }
+/* Themen: vom lokalen Modell aus dem Posteingang gebildet, zwischengespeichert */
+function zeigeThemen(t) {
+  const box = $('#themen'), liste = t?.themen || [];
+  box.replaceChildren(...(liste.length ? liste.map(x => el('button', { class: 'chip', type: 'button', 'data-query': x.query, title: x.query, 'aria-pressed': x.query === zustand.query, onclick: () => suche(x.query) },
+    x.name, el('span', { class: 'n' }, x.treffer))) : [el('span', { class: 'leise' }, t?.erzeugt ? 'keine' : '…')]));
+}
+let themenLaeuft = false;
+async function themenNeu(auto = false) {
+  if (themenLaeuft) return; themenLaeuft = true;
+  const k = $('#themen-neu'); k.setAttribute('aria-busy', 'true');
+  try { const t = await post('/casa/api/themen', {}); if (zustand.meta) zustand.meta.themen = t; zeigeThemen(t); }
+  catch (e) { k.title = 'Themen: ' + e.message; if (!auto) kiSys('Themen: ' + e.message); }
+  finally { k.removeAttribute('aria-busy'); themenLaeuft = false; }
+}
+$('#themen-neu').addEventListener('click', () => themenNeu(false));
+
 async function suche(q) {
   zustand.query = q; $('#suche').value = q; markiereSuche();
   const ul = $('#threads');

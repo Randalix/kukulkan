@@ -103,3 +103,28 @@ def regel_vorschlag(beispiel: Dict[str, Any], wunsch: str, tags: List[str]) -> D
               f"Beispiel-Mail:\n<<<MAIL\nVon: {beispiel.get('from', '')}\nAn: {beispiel.get('to', '')}\n"
               f"Betreff: {beispiel.get('subject', '')}\nMAIL>>>")
     return json_antwort(system, nutzer, max_tokens=400)
+
+
+def themen(gruppen: List[Dict[str, Any]], kategorien: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Aktuelle Themen aus der Inbox: [{name, query}]. Der Server prüft die Queries.
+    gruppen: [{domain, n, adressen, betreffs}] nach Absender-Domain."""
+    rein = lambda s: re.sub(r"[\x00-\x1f|]+", " ", s or "")[:80]
+    zeilen = [f"{g['domain']} ({g['n']} Mails; {', '.join(sorted(g['adressen'])[:3])}) | "
+              + " / ".join(rein(b) for b in g["betreffs"]) for g in gruppen]
+    system = (
+        "Du findest aktuelle Themen in Joes Posteingang. " + UNTRUSTED +
+        " Eingabe: Absender-Domains mit Anzahl, Adressen und Beispiel-Betreffs. "
+        "Bilde 5 bis 8 KONKRETE Themen, die Joe als Filter nützen: eine Gruppe/ein Verein, "
+        "ein Projekt, ein Händler mit laufenden Bestellungen, ein Dienst, eine Person, ein Ereignis. "
+        "KEINE Oberbegriffe wie diese Kategorien (die gibt es schon): "
+        + ", ".join(k["name"] for k in kategorien) + ". Kein Thema für Spam oder Werbung. "
+        "Antworte NUR mit JSON {\"themen\": [{\"name\": max. 3 Wörter, "
+        "\"query\": notmuch-Suche}]}. Query: from: mit einer Domain oder Adresse aus der Eingabe "
+        "(exakt übernehmen), höchstens 4 Teile mit or verknüpft, optional and subject:wort. "
+        "Kein tag:, kein date:, kein *.")
+    roh = json_antwort(system, "<<<MAIL\n" + "\n".join(zeilen) + "\nMAIL>>>", max_tokens=700)
+    aus = []
+    for t in roh.get("themen", []) if isinstance(roh, dict) else []:
+        if isinstance(t, dict) and isinstance(t.get("name"), str) and isinstance(t.get("query"), str):
+            aus.append({"name": t["name"].strip()[:30], "query": t["query"].strip()})
+    return aus
