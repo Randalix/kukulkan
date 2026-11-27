@@ -472,7 +472,7 @@ async function suche(q, still = false) {
     if (!zustand.threads.length) { ul.append(el('li', { class: 'leer' }, 'Keine Treffer.')); return; }
     do zeigeMehr(); while (still && zustand.gezeigt < vorher && zustand.gezeigt < zustand.threads.length);
     $('#liste-scroll').scrollTop = still ? scroll : 0;
-    $('#auswahl-keinspam').hidden = !/tag:spam/.test(q);
+    $('#auswahl-keinspam').hidden = !/\btag:spam\b/.test(q);
     const tids = zustand.threads.map(t => t.thread_id);
     if (!still || !tids.includes(vorschauFuer)) { vorschauFuer = null; if (tids[0] && vorschauAktiv()) vorschauZeigen(zustand.cursor && tids.includes(zustand.cursor) ? zustand.cursor : tids[0]); }
     vorladenListe(tids);
@@ -507,7 +507,7 @@ function threadZeile(t) {
         t.tags.includes('attachment') ? el('span', { class: 'pill', title: 'Anhang' }, '📎') : null,
         tags.map(x => el('span', { class: 'pill' }, x))),
       el('span', { class: 'wann' }, wann(t.newest_date))),
-    el('span', { class: 'aktionen' }, /tag:spam/.test(zustand.query)
+    el('span', { class: 'aktionen' }, /\btag:spam\b/.test(zustand.query)
       ? knopf('Kein Spam', 'kein_spam', 'Zurück in den Posteingang')
       : [knopf('Archiv', 'archiv', 'Aus dem Posteingang (e)'), neu ? knopf('Gelesen', 'gelesen', 'Als gelesen markieren (Shift+I)') : knopf('Ungelesen', 'ungelesen', 'Als ungelesen markieren (Shift+U)'), knopf('Spam', 'spam', 'Als Spam markieren (!)')]));
   wischen(li, t);
@@ -593,7 +593,7 @@ const AKT_TEXT = { archiv: 'archiviert', gelesen: 'gelesen', ungelesen: 'ungeles
 function passtNoch(t) {   // gehört der Thread nach der Aktion noch zur aktuellen Suche?
   const q = zustand.query;
   const verlangt = tag => new RegExp(`(^|[\\s(])tag:${tag}\\b`).test(q) && !new RegExp(`not\\s+tag:${tag}\\b`).test(q);
-  if (t.tags.includes('spam') && !/tag:spam/.test(q)) return false;
+  if (t.tags.includes('spam') && !/\btag:spam\b/.test(q)) return false;
   return ['inbox', 'unread', 'spam'].every(tag => !verlangt(tag) || t.tags.includes(tag));
 }
 function eigeneAdresse(a) { return (zustand.meta?.konten || []).some(k => k && a.toLowerCase() === k.toLowerCase()); }
@@ -1011,7 +1011,7 @@ addEventListener('keydown', e => {
   else if ((e.key === 'Enter' || e.key === 'o') && !e.target.closest('button') && zustand.cursor) { e.preventDefault(); oeffne(zustand.cursor); }
   else if (e.key === 'x' && bezug) { waehle(bezug, !zustand.auswahl.has(bezug)); }
   else if (e.key === 'e') { aktion(ziel, 'archiv'); }
-  else if (e.key === '!') { aktion(ziel, /tag:spam/.test(zustand.query) ? 'kein_spam' : 'spam'); }
+  else if (e.key === '!') { aktion(ziel, /\btag:spam\b/.test(zustand.query) ? 'kein_spam' : 'spam'); }
   else if (e.key === 'I') { aktion(ziel, 'gelesen'); }
   else if (e.key === 'U') { aktion(ziel, 'ungelesen'); }
   else if (e.key === 'Escape') { if (zustand.auswahl.size) auswahlLeeren(); else if (!schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); }
@@ -1023,8 +1023,8 @@ addEventListener('keydown', e => {
 
 setModus('uebersicht');
 history.replaceState({ ansicht: 'liste' }, '');
-ladeMeta();
-suche(zustand.query);
+// Start: erste gespeicherte Suche („Wichtig“, aus /casa/api/meta)
+ladeMeta().then(() => suche(zustand.meta?.suchen?.[0]?.query || 'tag:inbox'));
 </script>
 </body>
 </html>

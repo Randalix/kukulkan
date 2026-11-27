@@ -69,7 +69,7 @@ def create_app():
         g = kukulkan.get_globals()
         suchen = [{"name": n, "query": q,
                    "anzahl": db.count_messages(f"({q}) and tag:unread")}
-                  for n, q in SUCHEN]
+                  for n, q in [("Wichtig", regeln.wichtig_query())] + SUCHEN]
         kats = [dict(k, query=f"tag:{k['tag']} and tag:inbox",
                      anzahl=db.count_messages(f"tag:{k['tag']} and tag:inbox and tag:unread"))
                 for k in regeln.kategorien()]

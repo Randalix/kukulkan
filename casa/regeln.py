@@ -28,13 +28,13 @@ GESCHUETZT = {"new", MARKER, "deleted", "sent", "draft", "attachment", "signed",
               "replied", "passed", spamordner.ZURUECK}
 
 STANDARD_KATEGORIEN = [
-    {"name": "Arbeit", "tag": "work", "hilfe": "Jobs, Kunden, Projekte"},
-    {"name": "Rechnung", "tag": "invoice", "hilfe": "Rechnungen, Zahlungen, Belege"},
+    {"name": "Arbeit", "tag": "work", "wichtig": True, "hilfe": "Jobs, Kunden, Projekte"},
+    {"name": "Rechnung", "tag": "invoice", "wichtig": True, "hilfe": "Rechnungen, Zahlungen, Belege"},
     {"name": "Shopping", "tag": "shopping", "hilfe": "Bestellungen, Versand, Händler"},
     {"name": "Sozial", "tag": "social", "hilfe": "soziale Netzwerke, Gruppen, Foodsharing"},
     {"name": "Newsletter", "tag": "newsletter", "hilfe": "Newsletter, Werbung, Angebote"},
     {"name": "Info", "tag": "info", "hilfe": "automatische Benachrichtigungen, Konten, Sicherheit"},
-    {"name": "Privat", "tag": "privat", "hilfe": "Familie, Freunde, persönliche Mails"},
+    {"name": "Privat", "tag": "privat", "wichtig": True, "hilfe": "Familie, Freunde, persönliche Mails"},
     {"name": "Spam-Verdacht", "tag": "spammy", "hilfe": "Spam, Gewinnspiele, Casino, Betrug"},
 ]
 
@@ -63,6 +63,22 @@ def _schreib(name: str, daten: Any) -> None:
 
 def kategorien() -> List[Dict[str, str]]:
     return _lies("kategorien.json", STANDARD_KATEGORIEN)
+
+
+WICHTIG_STANDARD = {"work", "invoice", "privat"}
+
+
+def ist_wichtig(k: Dict[str, Any]) -> bool:
+    return bool(k.get("wichtig", k.get("tag") in WICHTIG_STANDARD))
+
+
+def wichtig_query() -> str:
+    """Startansicht „Wichtig“: Posteingang ohne unwichtige Kategorien. Markierte Mails und Mails
+    ohne Kategorie bleiben drin (Unbekanntes soll nicht verschwinden; der Morgenlauf ordnet ein)."""
+    unwichtig = sorted(k["tag"] for k in kategorien() if not ist_wichtig(k))
+    if not unwichtig:
+        return "tag:inbox"
+    return "tag:inbox and (tag:flagged or not (" + " or ".join(f"tag:{t}" for t in unwichtig) + "))"
 
 
 def regeln() -> List[Dict[str, Any]]:

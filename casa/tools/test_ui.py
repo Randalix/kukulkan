@@ -111,6 +111,16 @@ try:
         ok(p.locator('.thr').count() > 3, f'Thread-Liste gefüllt ({p.locator(".thr").count()})')
         ok(p.locator('#nurlesen').inner_text() == 'Senden aus', 'Hinweis „Senden aus“ sichtbar')
         if bilder: p.screenshot(path=str(bilder / 'breit-uebersicht.png'))
+        # Startansicht „Wichtig“: Newsletter & Co. ausgeblendet, markiert/ohne Kategorie bleibt
+        ok(p.locator('#suchen .chip').first.inner_text().startswith('Wichtig') and p.locator('#suchen .chip[aria-pressed="true"]').inner_text().startswith('Wichtig'), 'Start in „Wichtig“')
+        nm('tag', '+newsletter', '--', 'id:extern@test'); nm('tag', '+shopping', '+flagged', '--', 'subject:"Test Edge Cases"')
+        p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.5)
+        betreffs = p.locator('.thr .betreff').all_inner_texts()
+        ok('Extern HTML' not in betreffs and 'Test Edge Cases' in betreffs, f'Wichtig: Newsletter weg, markierte Shopping-Mail bleibt ({len(betreffs)} Zeilen)')
+        p.locator('#suchen .chip', has_text='Posteingang').click(); p.wait_for_selector('.thr'); time.sleep(0.5)
+        ok('Extern HTML' in p.locator('.thr .betreff').all_inner_texts(), 'Posteingang zeigt weiter alles')
+        nm('tag', '-newsletter', '--', 'id:extern@test'); nm('tag', '-shopping', '-flagged', '--', 'subject:"Test Edge Cases"')
+        p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.5)
         # Vorschau-Spalte folgt der Maus sofort (vorgeladen), Klick → Lese-Modus (View Transition)
         time.sleep(1)   # Vorladen
         zeiten = []
@@ -129,7 +139,7 @@ try:
         if bilder: p.screenshot(path=str(bilder / 'breit-nach-klick.png'))
         p.keyboard.press('Escape'); time.sleep(0.5)
         ok(p.evaluate('document.body.dataset.modus') == 'uebersicht', 'Esc: zurück zur Übersicht')
-        ok(p.locator('#suchen .chip[aria-pressed="true"]').inner_text().startswith('Posteingang'), 'Posteingang aktiv')
+        ok(p.locator('#suchen .chip[aria-pressed="true"]').inner_text().startswith('Wichtig'), 'Startansicht „Wichtig“ aktiv')
         p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] .inhalt > *')
         ok(p.locator('#mail-titel').inner_text() != 'Keine Mail gewählt', 'Unterhaltung geöffnet')
         ok(p.locator('.thr[aria-current="true"]').count() == 1, 'gewählte Zeile markiert')
