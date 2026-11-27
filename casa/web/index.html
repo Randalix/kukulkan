@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=3">
 <script src="https://casapicante.duckdns.org/casa.js?v=3" defer></script>
 <style>
-  :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: clamp(300px, 25vw, 380px); --ki-schiene: 52px; --spalte-r: clamp(400px, 34vw, 680px); --unten: 0px; }
+  :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: clamp(300px, 25vw, 380px); --ki-schiene: 52px; --spalte-v: clamp(380px, 36vw, 720px); --spalte-r: clamp(400px, 34vw, 680px); --unten: 0px; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 15px/1.45 var(--sans); display: flex; flex-direction: column; overflow: hidden; }
@@ -81,21 +81,21 @@
   .aktionen button { border: 1px solid var(--linie); background: var(--karte); border-radius: 8px; padding: 3px 9px; font-size: 13px; white-space: nowrap; }
   .aktionen button:hover { border-color: var(--akzent); color: var(--akzent); }
   /* Vorschau beim Überfahren des Betreffs (nur Übersicht, nur mit Maus) */
-  #vorschau { position: fixed; z-index: 80; display: none; flex-direction: column; width: min(760px, 52vw); height: min(78vh, 820px); background: var(--karte); border: 1px solid var(--linie); border-radius: 16px; box-shadow: 0 18px 48px var(--schatten), 0 2px 8px var(--schatten); overflow: hidden; pointer-events: none; }
-  #vorschau.offen { display: flex; animation: vorschau-auf .16s ease-out; }
-  @keyframes vorschau-auf { from { opacity: 0; transform: scale(.97); } }
-  #vorschau .vkopf { flex: none; padding: 14px 18px 10px; border-bottom: 1px solid var(--linie); }
+  /* Vorschau-Spalte (nur Übersicht, ab 761 px): zeigt die zuletzt überfahrene Mail */
+  #vorschau { display: none; flex-direction: column; min-width: 0; overflow: hidden; }
+  #vorschau .vleer { margin: auto; padding: 24px; text-align: center; color: var(--leise); font-size: 14px; line-height: 1.6; }
+  #vorschau .vkopf { flex: none; padding: 14px 18px 10px; border-bottom: 1px solid var(--linie); cursor: pointer; }
+  #vorschau .vkopf:hover h3 { color: var(--akzent); }
   #vorschau .vkopf h3 { margin: 0 0 4px; font: 600 18px/1.3 var(--serif); }
   #vorschau .vkopf small { color: var(--leise); }
-  #vorschau .vinhalt { flex: 1; min-height: 0; overflow: hidden; padding: 0 12px; position: relative; }
-  #vorschau .vinhalt::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: linear-gradient(transparent, var(--karte)); }
+  #vorschau .vinhalt { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
   #vorschau .vinhalt .text { white-space: pre-wrap; font-size: 14px; padding: 12px 6px; }
   #vorschau .htmlrahmen { margin-top: 8px; }
   /* Übergang Übersicht → Lesen */
   ::view-transition-group(*) { animation-duration: .32s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
   ::view-transition-old(mailbox), ::view-transition-new(mailbox) { height: 100%; object-fit: cover; object-position: top; }
   @media (prefers-reduced-motion: reduce) { ::view-transition-group(*) { animation-duration: 0s; } }
-  @media (min-width: 761px) { #liste { view-transition-name: liste; } #ki { view-transition-name: ki; } #filter { view-transition-name: filter; } }
+  @media (min-width: 761px) { #liste { view-transition-name: liste; } #vorschau { view-transition-name: mailbox; } #ki { view-transition-name: ki; } #filter { view-transition-name: filter; } }
 
   /* Rückgängig-Hinweis */
   #toast { position: fixed; left: 50%; bottom: calc(18px + var(--unten)); transform: translateX(-50%); z-index: 90; display: none; gap: 6px; align-items: center; background: var(--text); color: var(--papier); padding: 6px 8px 6px 16px; border-radius: 12px; box-shadow: 0 6px 20px var(--schatten); font-size: 14px; max-width: calc(100vw - 24px); }
@@ -179,6 +179,7 @@
   /* Modi: Übersicht (Liste groß, Mail aus) und Lesen (Liste schmal, Mail groß) */
   @media (min-width: 761px) {
     body[data-modus="uebersicht"] #mail { display: none; }
+    body[data-modus="uebersicht"] #vorschau { display: flex; }
     body[data-modus="uebersicht"] .zeile .wahl { display: block; }
     body[data-modus="uebersicht"] .thr { grid-template-columns: minmax(130px, 230px) minmax(0, 1fr) auto 64px; grid-template-areas: "wer betreff z3 wann"; align-items: center; padding: 7px 12px 7px 18px; }
     body[data-modus="uebersicht"] .thr .z3 { margin: 0; flex-wrap: nowrap; }
@@ -186,9 +187,9 @@
     body[data-modus="uebersicht"] .thr.neu::before { top: 50%; margin-top: -3px; }
   }
   @media (min-width: 1181px) {
-    body[data-modus="uebersicht"] #app { grid-template-columns: minmax(0, 1fr) var(--spalte-r); }
+    body[data-modus="uebersicht"] #app { grid-template-columns: minmax(0, 1fr) var(--spalte-v) var(--spalte-r); }
     body.ki-ein #app { grid-template-columns: var(--spalte-l) minmax(0, 1fr) var(--ki-schiene); }
-    body.ki-ein[data-modus="uebersicht"] #app { grid-template-columns: minmax(0, 1fr) var(--ki-schiene); }
+    body.ki-ein[data-modus="uebersicht"] #app { grid-template-columns: minmax(0, 1fr) var(--spalte-v) var(--ki-schiene); }
     body.ki-ein #ki > :not(.ki-schiene) { display: none; }
     body.ki-ein .ki-schiene { display: flex; flex: 1; align-items: center; justify-content: flex-start; gap: 10px; padding: 16px 0; border: 0; background: transparent; color: var(--akzent); writing-mode: vertical-rl; font: 600 15px/1 var(--serif); }
     body.ki-ein .ki-schiene:hover { background: var(--karte); }
@@ -200,7 +201,7 @@
   /* Mittel: Liste + Mail, KI als Schublade */
   @media (max-width: 1180px) {
     #app { grid-template-columns: var(--spalte-l) minmax(0, 1fr); }
-    body[data-modus="uebersicht"] #app { grid-template-columns: minmax(0, 1fr); }
+    body[data-modus="uebersicht"] #app { grid-template-columns: minmax(0, 1fr) var(--spalte-v); }
     #ki { position: fixed; right: 0; top: 0; bottom: 0; width: min(600px, 94vw); z-index: 60; box-shadow: -8px 0 24px var(--schatten); transform: translateX(105%); transition: transform .2s ease; border-radius: 16px 0 0 16px; }
     body.ki-offen #ki { transform: none; }
     .nur-breit { display: none !important; }
@@ -272,6 +273,7 @@
   </section>
 
   <!-- Mitte: Mail -->
+  <aside class="spalte" id="vorschau" aria-label="Vorschau"><div class="vleer">Maus auf einen Betreff – die Mail erscheint hier.<br><small>Klick öffnet den ganzen Verlauf.</small></div></aside>
   <section class="spalte" id="mail" aria-label="Mail">
     <div class="kopf">
       <button class="knopf zurueck-liste" type="button" data-ansicht="liste" aria-label="Zur Übersicht" title="Zur Übersicht (Esc)">‹</button>
@@ -325,7 +327,6 @@
 </nav>
 
 <div id="toast" role="status" aria-live="polite"></div>
-<div id="vorschau" aria-hidden="true"></div>
 
 <script>
 'use strict';
@@ -472,6 +473,9 @@ async function suche(q, still = false) {
     do zeigeMehr(); while (still && zustand.gezeigt < vorher && zustand.gezeigt < zustand.threads.length);
     $('#liste-scroll').scrollTop = still ? scroll : 0;
     $('#auswahl-keinspam').hidden = !/tag:spam/.test(q);
+    const tids = zustand.threads.map(t => t.thread_id);
+    if (!still || !tids.includes(vorschauFuer)) { vorschauFuer = null; if (tids[0] && vorschauAktiv()) vorschauZeigen(zustand.cursor && tids.includes(zustand.cursor) ? zustand.cursor : tids[0]); }
+    vorladenListe(tids);
   } catch (e) { ul.replaceChildren(el('li', { class: 'fehler' }, 'Suche fehlgeschlagen: ' + e.message)); }
 }
 function zeigeMehr() {
@@ -497,7 +501,7 @@ function threadZeile(t) {
       oeffne(tid);
     } },
       el('span', { class: 'wer' }, t.authors.map(name).filter(Boolean).slice(0, 3).join(', ') || '—'),
-      (() => { const b = el('span', { class: 'betreff' }, t.subject); vorschauAn(b, tid); return b; })(),
+      el('span', { class: 'betreff' }, t.subject),
       el('span', { class: 'z3' },
         t.total_messages > 1 ? el('span', { class: 'pill anz' }, t.total_messages) : null,
         t.tags.includes('attachment') ? el('span', { class: 'pill', title: 'Anhang' }, '📎') : null,
@@ -507,46 +511,37 @@ function threadZeile(t) {
       ? knopf('Kein Spam', 'kein_spam', 'Zurück in den Posteingang')
       : [knopf('Archiv', 'archiv', 'Aus dem Posteingang (e)'), neu ? knopf('Gelesen', 'gelesen', 'Als gelesen markieren (Shift+I)') : knopf('Ungelesen', 'ungelesen', 'Als ungelesen markieren (Shift+U)'), knopf('Spam', 'spam', 'Als Spam markieren (!)')]));
   wischen(li, t);
+  vorschauAn(li, tid);
   return li;
 }
 
 /* ---------- Vorschau beim Überfahren des Betreffs ---------- */
 let vorschauFuer = null, vorschauUhr = null;
 const mitMaus = matchMedia('(hover: hover) and (pointer: fine)');
-function vorschauZu() { clearTimeout(vorschauUhr); vorschauFuer = null; $('#vorschau').classList.remove('offen'); $('#vorschau').replaceChildren(); }
-async function vorschauZeigen(tid, anker) {
+const vorschauAktiv = () => !schmal.matches && document.body.dataset.modus === 'uebersicht';
+function vorschauZu() { clearTimeout(vorschauUhr); }
+async function vorschauZeigen(tid) {
+  if (!vorschauAktiv() || vorschauFuer === tid) return;
   const box = $('#vorschau');
   vorschauFuer = tid;
-  let msgs;
-  try { msgs = await ladeThread(tid); } catch { return; }
-  if (vorschauFuer !== tid) return;
-  const liste = msgs.filter(m => !m.tags.includes('deleted')), m = liste[liste.length - 1] || msgs[msgs.length - 1];
-  if (!m) return;
-  const inhalt = el('div', { class: 'vinhalt' }, m.body['text/html'] ? htmlRahmen(m.notmuch_id) : el('div', { class: 'text' }, (m.body['text/plain'] || '').slice(0, 6000)));
+  let msgs, m, liste;
+  try {
+    msgs = await ladeThread(tid);
+    liste = msgs.filter(x => !x.tags.includes('deleted')); m = liste[liste.length - 1] || msgs[msgs.length - 1];
+    if (m?.body['text/html']) await ladeHtml(m.notmuch_id);
+  } catch { if (vorschauFuer === tid) vorschauFuer = null; return; }
+  if (vorschauFuer !== tid || !m) return;
   const datum = new Date(m.date);
-  box.replaceChildren(el('div', { class: 'vkopf' }, el('h3', {}, m.subject || '(kein Betreff)'),
-    el('small', {}, [name(m.from) || m.from, isNaN(datum) ? m.date : datum.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }),
-      liste.length > 1 ? `${liste.length} Nachrichten` : null].filter(Boolean).join(' · '))), inhalt);
-  // neben die Zeile, rechts vom Betreff; sonst links; vertikal im Fenster halten
-  const r = anker.getBoundingClientRect(), b = Math.min(760, innerWidth * .52), h = Math.min(innerHeight * .78, 820);
-  let x = Math.min(r.left + 40, innerWidth - b - 16); if (x < 16) x = 16;
-  let y = r.bottom + 8; if (y + h > innerHeight - 12) y = Math.max(12, r.top - h - 8);
-  if (y + h > innerHeight - 12) y = Math.max(12, (innerHeight - h) / 2);
-  Object.assign(box.style, { left: x + 'px', top: y + 'px' });
-  box.classList.add('offen');
+  box.replaceChildren(
+    el('div', { class: 'vkopf', title: 'Ganzen Verlauf öffnen', onclick: () => oeffne(tid) }, el('h3', {}, m.subject || '(kein Betreff)'),
+      el('small', {}, [name(m.from) || m.from, isNaN(datum) ? m.date : datum.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }),
+        liste.length > 1 ? `${liste.length} Nachrichten` : null].filter(Boolean).join(' · '))),
+    el('div', { class: 'vinhalt' }, m.body['text/html'] ? htmlRahmen(m.notmuch_id) : el('div', { class: 'text' }, m.body['text/plain'] || '')));
 }
 function vorschauAn(el_, tid) {
-  el_.addEventListener('mouseenter', () => {
-    if (!mitMaus.matches || schmal.matches || document.body.dataset.modus !== 'uebersicht') return;
-    clearTimeout(vorschauUhr);
-    const sofort = $('#vorschau').classList.contains('offen');   // schon offen → direkt wechseln
-    vorschauUhr = setTimeout(() => vorschauZeigen(tid, el_), sofort ? 60 : 450);
-    ladeThread(tid).catch(() => {});
-  });
-  el_.addEventListener('mouseleave', () => { clearTimeout(vorschauUhr); vorschauUhr = setTimeout(vorschauZu, 140); });
+  // sofort beim Überfahren der Zeile (Joe: „so schnell wie möglich“); Daten meist schon vorgeladen
+  el_.addEventListener('mouseenter', () => { if (mitMaus.matches && vorschauAktiv()) vorschauZeigen(tid); });
 }
-$('#liste-scroll').addEventListener('scroll', () => { if (vorschauFuer) vorschauZu(); }, { passive: true });
-addEventListener('keydown', () => { if (vorschauFuer) vorschauZu(); }, true);
 
 /* ---------- Auswahl, Cursor, Aktionen ---------- */
 const zeileVon = tid => document.querySelector(`.zeile[data-thread="${CSS.escape(tid || '')}"]`);
@@ -554,6 +549,7 @@ function setCursor(tid) {
   zustand.cursor = tid;
   for (const z of document.querySelectorAll('.zeile.cursor')) z.classList.remove('cursor');
   const z = zeileVon(tid); if (z) { z.classList.add('cursor'); z.scrollIntoView({ block: 'nearest' }); }
+  if (tid) vorschauZeigen(tid);
 }
 function waehle(tid, an) {
   an ? zustand.auswahl.add(tid) : zustand.auswahl.delete(tid);
@@ -682,6 +678,28 @@ $('#suche').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preven
 
 /* ---------- Mitte: Unterhaltung ---------- */
 const threadCache = new Map();
+const htmlCache = new Map();
+function ladeHtml(mid) {
+  if (!htmlCache.has(mid)) {
+    const p = api('/casa/api/html?message=' + encodeURIComponent(mid));
+    htmlCache.set(mid, p); p.catch(() => htmlCache.delete(mid));
+    if (htmlCache.size > 60) htmlCache.delete(htmlCache.keys().next().value);
+  }
+  return htmlCache.get(mid);
+}
+// Vorladen: Thread + HTML der neuesten Nachricht, damit die Vorschau beim Überfahren sofort steht
+async function vorladen(tid) {
+  try {
+    const msgs = await ladeThread(tid), m = msgs[msgs.length - 1];
+    if (m?.body['text/html']) await ladeHtml(m.notmuch_id);
+  } catch { }
+}
+function vorladenListe(tids) {
+  if (!mitMaus.matches) return;
+  const rest = tids.slice(0, 30);
+  const arbeiter = async () => { while (rest.length) await vorladen(rest.shift()); };
+  for (let i = 0; i < 4; i++) arbeiter();
+}
 function ladeThread(tid) {
   if (!threadCache.has(tid)) {
     const p = api('/api/thread/?thread=' + encodeURIComponent(tid));
@@ -696,15 +714,13 @@ async function oeffne(tid, push = true) {
   if (!schmal.matches && document.body.dataset.modus !== 'lesen' && bewegung()) {
     const daten = ladeThread(tid);
     await Promise.race([daten, new Promise(r => setTimeout(r, 700))]).catch(() => {});
-    const quelle = vorschauFuer === tid && $('#vorschau').classList.contains('offen') ? $('#vorschau') : zeileVon(tid)?.querySelector('.thr');
-    if (quelle) quelle.style.viewTransitionName = 'mailbox';
+    // Vorschau-Spalte (view-transition-name: mailbox) wird zur Mail-Spalte
     const t = document.startViewTransition(async () => {
-      if (quelle) quelle.style.viewTransitionName = '';
-      vorschauZu();
+      $('#vorschau').style.viewTransitionName = 'none';
       $('#mail').style.viewTransitionName = 'mailbox';
       await oeffneJetzt(tid, push);
     });
-    t.finished.finally(() => { $('#mail').style.viewTransitionName = ''; });
+    t.finished.finally(() => { $('#mail').style.viewTransitionName = ''; $('#vorschau').style.viewTransitionName = ''; });
     return t.updateCallbackDone;
   }
   return oeffneJetzt(tid, push);
@@ -752,7 +768,7 @@ function htmlRahmen(mid) {
   const hoehe = e => { if (e.source === f.contentWindow && e.data?.casaHoehe > 0) f.style.height = Math.min(e.data.casaHoehe + 4, 20000) + 'px'; };
   addEventListener('message', hoehe);
   new MutationObserver((_, o) => { if (!f.isConnected) { removeEventListener('message', hoehe); o.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
-  api('/casa/api/html?message=' + encodeURIComponent(mid)).then(html => {
+  ladeHtml(mid).then(html => {
     const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline' https: http:; font-src data: https: http:; img-src data: https: http:`;
     const melder = `<script nonce="${nonce}">(()=>{const m=()=>parent.postMessage({casaHoehe:Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height,document.body?document.body.scrollHeight+16:0))},'*');new ResizeObserver(m).observe(document.documentElement);addEventListener('load',m);m();})()<\/script>`;
     f.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>html,body{overflow-y:hidden}body{margin:8px;font:15px/1.45 system-ui,sans-serif;color:#222;overflow-wrap:break-word}img{max-width:100%;height:auto}table{max-width:100%}</style>` + html + melder;
