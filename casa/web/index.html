@@ -321,7 +321,7 @@ const el = (tag, attrs = {}, ...kids) => {
   return e;
 };
 const SEITE = 150;               // Threads pro Seite in der Liste
-const VERSTECKT = new Set(['inbox', 'unread', 'new', 'geregelt', 'attachment', 'replied', 'passed', 'signed', 'encrypted']);
+const VERSTECKT = new Set(['inbox', 'unread', 'new', 'geregelt', 'kein-spam', 'attachment', 'replied', 'passed', 'signed', 'encrypted']);
 const zustand = { query: 'tag:inbox', threads: [], gezeigt: 0, thread: null, cursor: null, auswahl: new Set(), msgs: [], meta: null, schreiben: null };
 
 async function api(pfad) {
@@ -533,7 +533,7 @@ function toast(text, knoepfe = [], dauer = 6000) {
 }
 
 // Feste Aktionen, wie im Server (casa/regeln.py AKTIONEN)
-const AKT = { archiv: [[], ['inbox']], gelesen: [[], ['unread']], ungelesen: [['unread'], []], spam: [['spam'], ['inbox', 'unread']], kein_spam: [['inbox'], ['spam']] };
+const AKT = { archiv: [[], ['inbox']], gelesen: [[], ['unread']], ungelesen: [['unread'], []], spam: [['spam'], ['inbox', 'unread']], kein_spam: [['inbox', 'kein-spam'], ['spam']] };
 const AKT_TEXT = { archiv: 'archiviert', gelesen: 'gelesen', ungelesen: 'ungelesen', spam: 'als Spam markiert', kein_spam: 'zurück im Posteingang' };
 function passtNoch(t) {   // gehört der Thread nach der Aktion noch zur aktuellen Suche?
   const q = zustand.query;

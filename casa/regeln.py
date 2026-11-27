@@ -18,12 +18,14 @@ from typing import Any, Dict, Iterable, List
 
 import notmuch2
 
+import spamordner
+
 ORDNER = Path(os.getenv("CASA_CONFIG_DIR", os.path.expanduser("~/.config/mail-web")))
 MARKER = "geregelt"
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 # Tags, die die App nie setzen/entfernen darf (Zustand von notmuch/Hooks)
 GESCHUETZT = {"new", MARKER, "deleted", "sent", "draft", "attachment", "signed", "encrypted",
-              "replied", "passed"}
+              "replied", "passed", spamordner.ZURUECK}
 
 STANDARD_KATEGORIEN = [
     {"name": "Arbeit", "tag": "work", "hilfe": "Jobs, Kunden, Projekte"},
@@ -222,9 +224,10 @@ AKTIONEN = {
     "gelesen": ([], ["unread"]),
     "ungelesen": (["unread"], []),
     "spam": (["spam"], ["inbox", "unread"]),
-    "kein_spam": (["inbox"], ["spam"]),
+    "kein_spam": (["inbox", spamordner.ZURUECK], ["spam"]),   # Hook holt die Datei zurück
 }
-BETROFFEN = {"inbox", "unread", "spam"}   # nur diese Tags merkt sich der Schnappschuss
+BETROFFEN = {"inbox", "unread", "spam", spamordner.ZURUECK}   # nur diese merkt sich der Schnappschuss
+JUNK = "@junk"   # Pseudo-Eintrag im Schnappschuss: eine Datei lag schon im Spam-Ordner
 
 
 def aktion(thread_ids: List[str], name: str) -> Dict[str, List[str]]:
@@ -238,10 +241,12 @@ def aktion(thread_ids: List[str], name: str) -> Dict[str, List[str]]:
     query = " or ".join(f"thread:{t}" for t in thread_ids)
     vorher: Dict[str, List[str]] = {}
     db = schreib_db()
+    root = spamordner.mail_root(db)
     try:
         with db.atomic():
             for msg in db.messages(query, exclude_tags=[]):
-                vorher[msg.messageid] = sorted(BETROFFEN & set(msg.tags))
+                vorher[msg.messageid] = sorted(BETROFFEN & set(msg.tags)) + (
+                    [JUNK] if spamordner.in_junk(msg.filenames(), root) else [])
                 with msg.frozen():
                     for t in minus:
                         msg.tags.discard(t)
@@ -254,15 +259,22 @@ def aktion(thread_ids: List[str], name: str) -> Dict[str, List[str]]:
 
 
 def rueckgaengig(vorher: Dict[str, List[str]]) -> int:
-    """Stellt die betroffenen Tags laut Schnappschuss wieder her (andere Tags bleiben)."""
+    """Stellt die betroffenen Tags laut Schnappschuss wieder her (andere Tags bleiben).
+    Hat der Hook eine Spam-Mail inzwischen in den Spam-Ordner verschoben, holt `kein-spam`
+    sie beim nächsten Lauf zurück."""
     db = schreib_db()
+    root = spamordner.mail_root(db)
     n = 0
     try:
         with db.atomic():
-            for mid, tags in vorher.items():
+            for mid, eintrag in vorher.items():
                 msg = db.find(mid)
+                tags = set(eintrag) - {JUNK}
+                if ("spam" not in tags and JUNK not in eintrag
+                        and spamordner.in_junk(msg.filenames(), root)):
+                    tags.add(spamordner.ZURUECK)
                 with msg.frozen():
-                    for t in BETROFFEN - set(tags):
+                    for t in BETROFFEN - tags:
                         msg.tags.discard(t)
                     for t in tags:
                         msg.tags.add(t)
