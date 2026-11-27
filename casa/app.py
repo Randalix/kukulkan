@@ -70,7 +70,7 @@ def create_app():
         suchen = [{"name": n, "query": q,
                    "anzahl": db.count_messages(f"({q}) and tag:unread")}
                   for n, q in [("Wichtig", regeln.wichtig_query())] + SUCHEN]
-        kats = [dict(k, query=f"tag:{k['tag']} and tag:inbox",
+        kats = [dict(k, wichtig=regeln.ist_wichtig(k), query=f"tag:{k['tag']} and tag:inbox",
                      anzahl=db.count_messages(f"tag:{k['tag']} and tag:inbox and tag:unread"))
                 for k in regeln.kategorien()]
         tags = sorted(t for t in g["allTags"]

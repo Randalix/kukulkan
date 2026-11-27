@@ -78,6 +78,7 @@ def zeile(t: Dict[str, Any]) -> str:
 
 def kategorisiere(threads: List[Dict[str, Any]], kategorien: List[Dict[str, str]]) -> Dict[str, str]:
     """threads: [{nr, authors, subject}] → {nr: tag}. Nur bekannte Tags kommen durch."""
+    kategorien = [k for k in kategorien if not k.get("hand")]   # z. B. „unwichtig“ vergibt nur Joe
     erlaubt = {k["tag"] for k in kategorien}
     liste = "\n".join(f"- {k['tag']}: {k['name']} ({k.get('hilfe', '')})" for k in kategorien)
     system = ("Du sortierst E-Mails in Kategorien. " + UNTRUSTED +

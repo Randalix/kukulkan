@@ -78,7 +78,7 @@
   .zeile .aktionen { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: none; gap: 4px; padding: 3px; border-radius: 10px; background: var(--karte); box-shadow: 0 1px 6px var(--schatten); }
   /* nur in der breiten Übersicht; in der schmalen Lese-Liste lägen sie über dem Klickziel */
   @media (hover: hover) and (min-width: 761px) { body[data-modus="uebersicht"] .zeile:hover .aktionen, body[data-modus="uebersicht"] .zeile:focus-within .aktionen { display: flex; } }
-  .aktionen button { border: 1px solid var(--linie); background: var(--karte); border-radius: 8px; padding: 3px 9px; font-size: 13px; white-space: nowrap; }
+  .aktionen button { border: 1px solid var(--linie); background: var(--karte); border-radius: 8px; padding: 2px 7px; font-size: 12px; white-space: nowrap; }
   .aktionen button:hover { border-color: var(--akzent); color: var(--akzent); }
   /* Vorschau beim Überfahren des Betreffs (nur Übersicht, nur mit Maus) */
   /* Vorschau-Spalte (nur Übersicht, ab 761 px): zeigt die zuletzt überfahrene Mail */
@@ -144,6 +144,7 @@
   .antwort[hidden] { display: none; }
   .antwort.offen { border-radius: 16px; padding: 10px 10px 10px 14px; box-shadow: 0 8px 28px rgba(0,0,0,.14); border-color: var(--akzent); }
   .antwort textarea { display: block; width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: inherit; font: 15px/1.45 var(--sans); padding: 8px 0; max-height: 45vh; }
+  .antwort.offen textarea { min-height: max(160px, 32vh); max-height: 60vh; transition: min-height .18s ease-out; }
   .antwort:not(.offen) .antwort-kopf, .antwort:not(.offen) .antwort-leiste { display: none; }
   .antwort-kopf { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--leise); }
   .antwort-leiste { display: flex; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px solid var(--linie); }
@@ -196,7 +197,14 @@
     body[data-modus="uebersicht"] .thr .z3 { margin: 0; flex-wrap: nowrap; }
     body[data-modus="uebersicht"] .thr .wann { text-align: right; }
     body[data-modus="uebersicht"] .thr.neu::before { top: 50%; margin-top: -3px; }
+    #liste { container-type: inline-size; }
   }
+  /* schmale Liste in der Übersicht (z. B. Assistent offen): Zeilen zweizeilig, Betreff bleibt sichtbar */
+  @container (max-width: 580px) {
+    body[data-modus="uebersicht"] .thr { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "wer z3 wann" "betreff betreff betreff"; align-items: baseline; padding: 9px 12px 9px 18px; }
+    body[data-modus="uebersicht"] .thr.neu::before { top: 16px; margin-top: 0; }
+  }
+
   @media (min-width: 1181px) {
     body[data-modus="uebersicht"] #app { grid-template-columns: minmax(0, 1fr) var(--spalte-v) var(--spalte-r); }
     body.ki-ein #app { grid-template-columns: var(--spalte-l) minmax(0, 1fr) var(--ki-schiene); }
@@ -263,6 +271,7 @@
   <button class="knopf" type="button" data-aktion="archiv" title="e">Archiv</button>
   <button class="knopf" type="button" data-aktion="gelesen" title="Shift+I">Gelesen</button>
   <button class="knopf" type="button" data-aktion="ungelesen" title="Shift+U">Ungelesen</button>
+  <button class="knopf" type="button" data-aktion="unwichtig" title="-">Unwichtig</button>
   <button class="knopf" type="button" data-aktion="spam" title="!">Spam</button>
   <button class="knopf" type="button" data-aktion="kein_spam" id="auswahl-keinspam" hidden>Kein Spam</button>
   <select id="auswahl-kat" aria-label="Kategorie für die Auswahl"><option value="">Kategorie …</option></select>
@@ -293,6 +302,7 @@
         <select id="kat-wahl" aria-label="Kategorie dieser Unterhaltung"><option value="">Kategorie …</option></select>
         <button class="knopf" type="button" id="antworten" title="Antworten (r)"><span class="ic">↩</span><span class="txt">Antworten</span></button>
         <button class="knopf" type="button" id="archivieren" title="Aus dem Posteingang nehmen (e)"><span class="ic">✓</span><span class="txt">Archiv</span></button>
+        <button class="knopf" type="button" id="unwichtig-knopf" title="Nicht wichtig – Assistent schlägt eine Regel vor (-)"><span class="ic">↓</span><span class="txt">Unwichtig</span></button>
         <button class="knopf" type="button" id="spam-knopf" title="Als Spam markieren (!)"><span class="ic">⚠</span><span class="txt">Spam</span></button>
       </div>
     </div>
@@ -541,7 +551,7 @@ function threadZeile(t) {
       el('span', { class: 'wann' }, wann(t.newest_date))),
     el('span', { class: 'aktionen' }, /\btag:spam\b/.test(zustand.query)
       ? knopf('Kein Spam', 'kein_spam', 'Zurück in den Posteingang')
-      : [knopf('Archiv', 'archiv', 'Aus dem Posteingang (e)'), neu ? knopf('Gelesen', 'gelesen', 'Als gelesen markieren (Shift+I)') : knopf('Ungelesen', 'ungelesen', 'Als ungelesen markieren (Shift+U)'), knopf('Spam', 'spam', 'Als Spam markieren (!)')]));
+      : [knopf('Archiv', 'archiv', 'Aus dem Posteingang (e)'), neu ? knopf('Gelesen', 'gelesen', 'Als gelesen markieren (Shift+I)') : knopf('Ungelesen', 'ungelesen', 'Als ungelesen markieren (Shift+U)'), t.tags.includes('unwichtig') ? null : knopf('Unwichtig', 'unwichtig', 'Nicht wichtig – Assistent schlägt eine Regel vor (-)'), knopf('Spam', 'spam', 'Als Spam markieren (!)')]));
   wischen(li, t);
   vorschauAn(li, tid);
   return li;
@@ -620,12 +630,15 @@ function toast(text, knoepfe = [], dauer = 6000) {
 }
 
 // Feste Aktionen, wie im Server (casa/regeln.py AKTIONEN)
-const AKT = { archiv: [[], ['inbox']], gelesen: [[], ['unread']], ungelesen: [['unread'], []], spam: [['spam'], ['inbox', 'unread']], kein_spam: [['inbox', 'kein-spam'], ['spam']] };
-const AKT_TEXT = { archiv: 'archiviert', gelesen: 'gelesen', ungelesen: 'ungelesen', spam: 'als Spam markiert', kein_spam: 'zurück im Posteingang' };
+const AKT = { archiv: [[], ['inbox']], gelesen: [[], ['unread']], ungelesen: [['unread'], []], spam: [['spam'], ['inbox', 'unread']], kein_spam: [['inbox', 'kein-spam'], ['spam']], unwichtig: [['unwichtig'], []] };
+const AKT_TEXT = { archiv: 'archiviert', gelesen: 'gelesen', ungelesen: 'ungelesen', spam: 'als Spam markiert', kein_spam: 'zurück im Posteingang', unwichtig: 'als unwichtig markiert' };
 function passtNoch(t) {   // gehört der Thread nach der Aktion noch zur aktuellen Suche?
   const q = zustand.query;
   const verlangt = tag => new RegExp(`(^|[\\s(])tag:${tag}\\b`).test(q) && !new RegExp(`not\\s+tag:${tag}\\b`).test(q);
   if (t.tags.includes('spam') && !/\btag:spam\b/.test(q)) return false;
+  // Ansicht „Wichtig“: unwichtige Kategorie (und nicht markiert) → raus
+  if (q === zustand.meta?.suchen?.[0]?.query && !t.tags.includes('flagged') &&
+      (zustand.meta?.kategorien || []).some(k => !k.wichtig && t.tags.includes(k.tag))) return false;
   return ['inbox', 'unread', 'spam'].every(tag => !verlangt(tag) || t.tags.includes(tag));
 }
 function eigeneAdresse(a) { return (zustand.meta?.konten || []).some(k => k && a.toLowerCase() === k.toLowerCase()); }
@@ -670,6 +683,9 @@ async function aktion(tids, name) {
   const knoepfe = [['Rückgängig', () => rueckgaengig(r.token)]];
   const adr = name === 'spam' && n === 1 ? absender(vorher[tids[0]]) : '';
   if (adr) knoepfe.push([`Immer Spam: ${adr}`, () => immerSpam(adr)]);
+  // Unwichtig: Assistent öffnet sich und schlägt eine Regel für Mails wie diese vor
+  if (name === 'unwichtig' && n === 1) regel('Mails wie diese sind unwichtig: Tag unwichtig hinzufügen, im Posteingang lassen (minus leer). Am besten nach Absender-Adresse oder -Domain.', tids[0],
+    { plus: ['unwichtig'], minus: [], name: r => 'Unwichtig: ' + (r.query || '').replace(/^from:/, '') });
   toast(`${n === 1 ? 'Unterhaltung' : n + ' Unterhaltungen'} ${AKT_TEXT[name]}`, knoepfe, adr ? 10000 : 6000);
   ladeMetaBald();
 }
@@ -864,7 +880,7 @@ const entwuerfe = new Map();
 // Antwort-Ziel: bei eigener (gesendeter) Mail deren Empfänger, sonst Reply-To bzw. Absender
 const antwortAn = m => (m.tags.includes('sent') && m.to?.length ? m.to.join(', ') : (m.reply_to?.[0] || m.from));
 const letzteMail = () => { const l = zustand.msgs.filter(m => !m.tags.includes('deleted')); return l[l.length - 1]; };
-function antwortHoehe() { const t = $('#antwort-text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, innerHeight * 0.45) + 'px'; }
+function antwortHoehe() { const t = $('#antwort-text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, innerHeight * 0.6) + 'px'; }
 function antwortZeigen() {
   const f = $('#antwort'), m = zustand.thread && !zustand.schreiben ? letzteMail() : null;
   f.hidden = !m; if (!m) return;
@@ -915,6 +931,7 @@ function leer() {
 $('#neu').addEventListener('click', () => schreiben(null));
 $('#antworten').addEventListener('click', () => { if (!$('#antwort').hidden) $('#antwort-text').focus(); else { const m = letzteMail(); if (m) schreiben(m); } });
 $('#archivieren').addEventListener('click', () => aktion([zustand.thread], 'archiv'));
+$('#unwichtig-knopf').addEventListener('click', () => aktion([zustand.thread], 'unwichtig'));
 $('#spam-knopf').addEventListener('click', e => aktion([zustand.thread], e.currentTarget.dataset.aktion || 'spam'));
 
 /* ---------- Rechts: Assistent (lokales Modell) ---------- */
@@ -985,12 +1002,15 @@ async function sortieren() {
 }
 
 // Regel: Vorschlag für die geöffnete Mail (optional mit Wunsch), prüfen, speichern
-async function regel(wunsch = '') {
+async function regel(wunsch = '', tid = zustand.thread, fest = null) {
   kiOeffnen();
-  if (!zustand.thread) { kiSys('Erst links eine Mail öffnen, dann „Regel“.'); return; }
+  if (!tid) { kiSys('Erst links eine Mail öffnen, dann „Regel“.'); return; }
   const fertig = warte('Entwerfe Regel');
   let r;
-  try { r = await post('/casa/api/regel/vorschlag', { thread: zustand.thread, wunsch }); }
+  try {
+    r = await post('/casa/api/regel/vorschlag', { thread: tid, wunsch });
+    if (fest) r = await post('/casa/api/regel/pruefen', { ...r, ...fest, name: fest.name ? fest.name(r) : r.name });   // Tags stehen fest, Modell liefert nur die Suche
+  }
   catch (e) { fertig(); kiSys('Regel-Vorschlag: ' + e.message); return; }
   fertig();
   regelKarte(r);
@@ -1023,6 +1043,7 @@ function regelKarte(r) {
       await ladeMeta(); suche(zustand.query);
     } catch (e) { info.textContent = '⚠ ' + e.message; speichern.disabled = false; speichern.textContent = 'Speichern'; }
   });
+  $('#karte-regel')?.removeAttribute('id');   // nur die neueste Karte trägt die ID
   const karte = zeigeKi(el('div', { class: 'ki-karte', id: 'karte-regel' }, el('h3', {}, 'Regel-Vorschlag'),
     r.erklaerung ? el('div', {}, r.erklaerung) : null,
     el('label', {}, el('span', { class: 'leise' }, 'Name'), name_),
@@ -1094,6 +1115,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'e') { aktion(ziel, 'archiv'); }
   else if (e.key === '!') { aktion(ziel, /\btag:spam\b/.test(zustand.query) ? 'kein_spam' : 'spam'); }
   else if (e.key === 'I') { aktion(ziel, 'gelesen'); }
+  else if (e.key === '-') { aktion(ziel, 'unwichtig'); }
   else if (e.key === 'U') { aktion(ziel, 'ungelesen'); }
   else if (e.key === 'Escape') { if (zustand.auswahl.size) auswahlLeeren(); else if (!schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); }
   else if (e.key === '/') { e.preventDefault(); $('#suche').focus(); $('#suche').select(); }

@@ -121,6 +121,22 @@ try:
         ok('Extern HTML' in p.locator('.thr .betreff').all_inner_texts(), 'Posteingang zeigt weiter alles')
         nm('tag', '-newsletter', '--', 'id:extern@test'); nm('tag', '-shopping', '-flagged', '--', 'subject:"Test Edge Cases"')
         p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.5)
+        # Unwichtig: Zeile fällt aus „Wichtig“, bleibt im Posteingang, Assistent schlägt Regel vor
+        z = p.locator('.zeile').nth(1); utid = z.get_attribute('data-thread'); n0 = p.locator('.zeile').count()
+        z.hover(); z.locator('.aktionen button:text-is("Unwichtig")').click()
+        p.wait_for_selector('#karte-regel', timeout=10000)
+        ut = nm('search', '--exclude=false', '--output=tags', f'thread:{utid}').split()
+        ok('unwichtig' in ut and 'inbox' in ut, f'Unwichtig: +unwichtig, bleibt im Posteingang ({ut})')
+        ok(p.locator(f'.zeile[data-thread="{utid}"]').count() == 0 and p.locator('.zeile').count() == n0 - 1, 'Unwichtig: Zeile verschwindet aus „Wichtig“')
+        ok(p.locator('#ki').bounding_box()['width'] > 200 and p.locator('#karte-regel input[aria-label="notmuch-Suche"]').input_value().startswith('from:'), 'Unwichtig öffnet den Assistenten mit Regel-Vorschlag')
+        ok(p.locator('#karte-regel input[aria-label="Tags hinzufügen"]').input_value() == 'unwichtig' and p.locator('#karte-regel input[aria-label="Tags entfernen"]').input_value() == '',
+           'Regel-Vorschlag: +unwichtig, nichts archivieren (Tags fest, Modell wählt nur die Suche)')
+        breite_betreff = p.locator('.thr .betreff').first.bounding_box()['width']
+        ok(breite_betreff > 150, f'schmale Liste (Assistent offen): Betreff bleibt sichtbar ({breite_betreff:.0f}px)')
+        if bilder: p.screenshot(path=str(bilder / 'breit-unwichtig.png'))
+        p.locator('#toast button:has-text("Rückgängig")').click(); p.wait_for_selector(f'.zeile[data-thread="{utid}"]', timeout=5000)
+        ok('unwichtig' not in nm('search', '--exclude=false', '--output=tags', f'thread:{utid}').split(), 'Rückgängig nimmt unwichtig weg')
+        p.click('#ki-klapp'); time.sleep(0.3)
         # Vorschau-Spalte folgt der Maus sofort (vorgeladen), Klick → Lese-Modus (View Transition)
         time.sleep(1)   # Vorladen
         zeiten = []
@@ -177,7 +193,7 @@ try:
         p.wait_for_function("() => [...document.querySelectorAll('.blase.ki')].pop()?.textContent.includes('Kontext')")
         ok(p.locator('.blase.ich').last.inner_text() == 'Hallo', 'Assistent: Frage erscheint')
         ok(p.locator('.blase.ki').last.inner_text() == 'Fake-Antwort (Kontext: ja)', 'Chat streamt Antwort mit Mail-Kontext')
-        ok(p.locator('#kategorien .chip').count() == 8, 'Kategorien-Chips in der Filterleiste')
+        ok(p.locator('#kategorien .chip').count() == 9 and p.locator('#kategorien .chip:has-text("Unwichtig")').count() == 1, 'Kategorien-Chips in der Filterleiste (inkl. Unwichtig)')
         # Filterleiste oben über volle Breite, Spalten als freistehende Blöcke
         f = p.locator('#filter').bounding_box(); app = p.locator('#app').bounding_box(); li = p.locator('#liste').bounding_box()
         ok(f['width'] > 1440 - 40 and f['y'] + f['height'] <= li['y'], f'Filterleiste oben, volle Breite ({f["width"]:.0f}px)')
@@ -209,7 +225,8 @@ try:
         tags = nm('search', '--output=tags', f'thread:{tid}').split()
         ok('work' in tags and 'newsletter' not in tags, f'Auswahl setzt Kategorie, alte fällt weg ({tags})')
         # Regel: Vorschlag → speichern + anwenden
-        p.click('#ki-regel'); p.wait_for_selector('#karte-regel')
+        n_karten = p.locator('.ki-karte h3:text-is("Regel-Vorschlag")').count()
+        p.click('#ki-regel'); p.wait_for_function(f"document.querySelectorAll('.ki-karte h3').length > {n_karten} && document.querySelector('#karte-regel')")
         q = p.locator('#karte-regel input[aria-label="notmuch-Suche"]').input_value()
         ok(q.startswith('from:'), f'Regel-Vorschlag mit Absender ({q})')
         info = p.locator('#karte-regel').inner_text()
@@ -220,7 +237,7 @@ try:
         ok(len(regeln_) == 1 and regeln_[0]['minus'] == ['inbox'], 'Regel in regeln.json')
         ok(nm('count', f'({q}) and tag:inbox') == '0\n', 'Regel auf vorhandene Mail angewendet (aus dem Posteingang)')
         batch = (tmp / 'casa/regeln.batch').read_text()
-        ok(f'+newsletter -inbox -- tag:new and not tag:geregelt and ({q})' in batch, 'Batch-Datei für den post-new-Hook')
+        ok(f'+newsletter -inbox -- tag:new and not tag:geregelt and ({q})' in batch, f'Batch-Datei für den post-new-Hook ({batch[:300]!r} {regeln_})')
         # Batch wie im Hook: wirkt nur auf neue, ungeregelte Mail, einmal
         nm('tag', '+inbox', '--', q); nm('tag', '+new', '--', q)
         nm('tag', '--batch', f'--input={tmp / "casa/regeln.batch"}')
@@ -239,6 +256,8 @@ try:
         ok(bb['y'] + bb['height'] > mb['y'] + mb['height'] - 30, 'Blase sitzt unten in der Mail-Spalte')
         p.click('#antworten'); time.sleep(0.2)
         ok('offen' in bl.get_attribute('class') and p.evaluate("document.activeElement.id") == 'antwort-text', 'Antworten-Knopf öffnet die Blase')
+        time.sleep(0.3); th = p.locator('#antwort-text').bounding_box()['height']
+        ok(th >= 160, f'offen: Eingabefeld groß ({th:.0f}px)')
         ok(p.locator('#antwort-senden').is_disabled() and 'Senden aus' in p.locator('#antwort-hinweis').inner_text(), 'Blase: Senden im Nur-Lesen-Modus aus')
         p.fill('#antwort-text', 'Zeile 1\nZeile 2\nZeile 3\nZeile 4')
         ok(p.locator('#antwort-text').bounding_box()['height'] > 70, 'Textfeld wächst mit')
@@ -290,7 +309,7 @@ try:
         # Spam aus dem Mailkopf → verschwindet, Angebot Regel, Ansicht Spam, Kein Spam
         p.locator('.thr').first.click(); p.wait_for_selector('.msg[open]')
         tid = p.locator('.thr[aria-current="true"]').get_attribute('data-thread')
-        p.click('#spam-knopf'); p.wait_for_selector('#toast.offen')
+        p.click('#spam-knopf'); p.wait_for_selector('#toast.offen:has-text("Spam")', timeout=5000)   # nicht der Toast der vorigen Aktion
         ok('spam' in nm('search', '--exclude=false', '--output=tags', f'thread:{tid}').split() and nm('count', f'thread:{tid} and tag:inbox') == '0\n', 'Spam-Knopf: +spam -inbox')
         ok(nm('count', f'thread:{tid}') == '0\n', 'Spam ist in der Suche ausgeblendet (exclude_tags)')
         ok(p.locator('#toast button:has-text("Immer Spam")').count() == 1, f'Angebot „Immer Spam“ ({p.locator("#toast").inner_text()})')
@@ -320,7 +339,7 @@ try:
         lb, vb = p.locator('#liste').bounding_box(), p.locator('#vorschau').bounding_box()
         ok(lb['width'] > 550 and vb['width'] >= 370 and vb['x'] > lb['x'] + lb['width'], f'Mittel: Liste {lb["width"]:.0f}px + Vorschau-Spalte {vb["width"]:.0f}px')
         ok(max(p.locator('.zeile').nth(i).bounding_box()['height'] for i in range(3)) <= 40, 'Mittel: Zeilen einzeilig')
-        p.locator('.thr').first.click(); p.wait_for_selector('.msg[open]')
+        p.locator('.thr .wer').first.click(); p.wait_for_selector('.msg[open]')   # Hover-Leiste liegt rechts über dem Betreff
         ok(p.locator('#mail').is_visible() and p.locator('#liste').bounding_box()['width'] < 420, 'Mittel: Lese-Modus Liste + Mail')
         if bilder: p.click('#ki-auf'); time.sleep(0.5); p.screenshot(path=str(bilder / 'mittel-schublade.png'))
 

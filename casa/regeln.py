@@ -35,6 +35,7 @@ STANDARD_KATEGORIEN = [
     {"name": "Newsletter", "tag": "newsletter", "hilfe": "Newsletter, Werbung, Angebote"},
     {"name": "Info", "tag": "info", "hilfe": "automatische Benachrichtigungen, Konten, Sicherheit"},
     {"name": "Privat", "tag": "privat", "wichtig": True, "hilfe": "Familie, Freunde, persönliche Mails"},
+    {"name": "Unwichtig", "tag": "unwichtig", "hand": True, "hilfe": "von Johannes als unwichtig markiert"},
     {"name": "Spam-Verdacht", "tag": "spammy", "hilfe": "Spam, Gewinnspiele, Casino, Betrug"},
 ]
 
@@ -263,8 +264,9 @@ AKTIONEN = {
     "ungelesen": (["unread"], []),
     "spam": (["spam"], ["inbox", "unread"]),
     "kein_spam": (["inbox", spamordner.ZURUECK], ["spam"]),   # Hook holt die Datei zurück
+    "unwichtig": (["unwichtig"], []),   # bleibt im Posteingang, fällt aus „Wichtig“
 }
-BETROFFEN = {"inbox", "unread", "spam", spamordner.ZURUECK}   # nur diese merkt sich der Schnappschuss
+BETROFFEN = {"inbox", "unread", "spam", "unwichtig", spamordner.ZURUECK}   # nur diese merkt sich der Schnappschuss
 JUNK = "@junk"   # Pseudo-Eintrag im Schnappschuss: eine Datei lag schon im Spam-Ordner
 
 
