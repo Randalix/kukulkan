@@ -663,7 +663,7 @@ function threadZeile(t) {
 /* ---------- Vorschau beim Überfahren des Betreffs ---------- */
 let vorschauFuer = null, vorschauUhr = null, gelesenUhr = null;
 // Vorschau so lange sichtbar = gelesen (nur bewusst gezeigt: Maus oder Cursor, nicht die automatisch gezeigte erste Mail)
-const VORSCHAU_GELESEN = 2000;   // ms (Joe 28.11.)
+const VORSCHAU_GELESEN = 1500;   // ms (Joe 28.11.: 1,5 s)
 const mitMaus = matchMedia('(hover: hover) and (pointer: fine)');
 const vorschauAktiv = () => !schmal.matches && document.body.dataset.modus === 'uebersicht';
 function vorschauZu() { clearTimeout(vorschauUhr); clearTimeout(gelesenUhr); }
@@ -923,7 +923,8 @@ async function oeffneJetzt(tid, push = true) {
     $('#mail-titel').textContent = liste[0]?.subject || '(kein Betreff)';
     $('#mail-aktionen').hidden = false;
     box.replaceChildren(...liste.map((m, i) => nachricht(m, i === liste.length - 1 || m.tags.includes('unread'))));
-    if (msgs.some(m => m.tags.includes('unread'))) gelesenBeimOeffnen(tid);
+    // Liste ist frischer als der Thread-Cache (neue Mail im selben Verlauf)
+    if (msgs.some(m => m.tags.includes('unread')) || zustand.threads.find(x => x.thread_id === tid)?.tags.includes('unread')) gelesenBeimOeffnen(tid);
     box.querySelector('.msg[open]:last-of-type')?.scrollIntoView({ block: 'start' });
     if (liste.length === 1) box.scrollTop = 0;
     kiKontext(); katWahlSetzen(); antwortZeigen();
