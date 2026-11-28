@@ -278,6 +278,13 @@
   .kopf-ic.aktiv, .kopf-ic[aria-pressed="true"] { border-color: var(--akzent); color: var(--akzent); }
   #glocke[aria-pressed="true"] svg path:first-child { fill: currentColor; fill-opacity: .25; }
   #kat-chips { display: none; }
+  /* Handy: Kategorien mit neuer Post als Zeilen über der Liste (wie die Gmail-App) */
+  #kat-neu { display: none; }
+  #kat-neu .kn { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; width: 100%; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--linie); background: color-mix(in srgb, var(--papier2) 55%, transparent); text-align: left; cursor: pointer; }
+  #kat-neu .kn-ic { grid-row: span 2; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: #1e7e34; color: #fff; font: 600 13px/1 var(--sans); }
+  #kat-neu .kn-name { font-weight: 600; display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+  #kat-neu .kn-n { color: #fff; background: #1e7e34; border-radius: 999px; padding: 0 7px; font-size: 11px; font-weight: 600; }
+  #kat-neu .kn-z { grid-column: 2 / -1; color: var(--leise); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #kat-chips .n.neu { background: #1e7e34; color: #fff; opacity: 1; border-radius: 999px; padding: 0 6px; font-size: 11px; }
   @media (max-width: 760px) {
     :root { --unten: calc(56px + env(safe-area-inset-bottom)); }
@@ -285,6 +292,7 @@
     .nur-schmal { display: inline-grid; }
     /* Kategorien als Chips in der Filterzeile statt eigener Tab-Leiste; Gruppen-Titel weg */
     #kategorien { display: none !important; }
+    #kat-neu:not(:empty) { display: block; }
     #kat-chips { display: flex; }
     #filter .gtitel { display: none; }
     /* „Senden aus“ als Punkt am Titel (Titel-Tooltip erklärt ihn) */
@@ -355,6 +363,7 @@
       <button class="knopf" id="neu" type="button" title="Neue Mail">✎</button>
     </div>
     <div class="scroll" id="liste-scroll">
+      <div id="kat-neu" role="list" aria-label="Neu in Kategorien"></div>
       <ul class="liste" id="threads"></ul>
     </div>
   </section>
@@ -538,8 +547,9 @@ async function ladeMeta() {
         title: k.hilfe + (z ? `\nNeueste: ${voll(z.from)} – ${z.subject} (${wann(z.date)})` : '') },
         el('span', { class: 'kat-kopf' }, k.name, k.neu ? el('span', { class: 'neu-n' }, `${k.neu} neu`) : null),
         z ? el('span', { class: 'neueste' }, `${name(z.from) || adresse(z.from)} — ${z.subject}`) : null); }));
-    $('#kat-chips').replaceChildren(...m.kategorien.map(k => el('button', { class: 'chip', type: 'button', 'data-query': k.query, 'data-tag': k.tag, 'aria-pressed': k.query === zustand.query, title: k.hilfe, onclick: () => suche(k.query) },
+    $('#kat-chips').replaceChildren(...[...m.kategorien].sort((a, b) => (b.neu > 0) - (a.neu > 0)).map(k => el('button', { class: 'chip', type: 'button', 'data-query': k.query, 'data-tag': k.tag, 'aria-pressed': k.query === zustand.query, title: k.hilfe, onclick: () => suche(k.query) },
       k.name, k.neu ? el('span', { class: 'n neu' }, k.neu) : null)));
+    zeigeKatNeu();
     zeigeThemen(m.themen);
     if (!m.themen?.erzeugt) themenNeu(true);   // sonst erneuert der Morgenlauf (06:00) die Themen
     for (const s of ['#kat-wahl', '#auswahl-kat']) $(s).replaceChildren(el('option', { value: '' }, 'Kategorie …'), ...m.kategorien.map(k => el('option', { value: k.tag }, k.name)));
@@ -574,19 +584,29 @@ async function themenNeu(auto = false) {
 $('#themen-neu').addEventListener('click', () => themenNeu(false));
 
 // Kategorie geöffnet → „N neu“ verschwindet (Zeitpunkt liegt auf dem Server, gilt für alle Geräte)
+// Handy: über „Wichtig“/Posteingang je Kategorie mit neuer Post eine Zeile (Name · N neu · neueste Mail)
+function zeigeKatNeu() {
+  const m = zustand.meta, start = [m?.suchen?.[0]?.query, 'tag:inbox'];
+  const neu = start.includes(zustand.query) ? (m?.kategorien || []).filter(k => k.neu > 0 && k.neueste) : [];
+  $('#kat-neu').replaceChildren(...neu.map(k => el('button', { class: 'kn', type: 'button', role: 'listitem', 'data-tag': k.tag, onclick: () => suche(k.query),
+    title: `${k.name}: ${k.neu} neu seit dem letzten Öffnen` },
+    el('span', { class: 'kn-ic', 'aria-hidden': 'true' }, k.name.charAt(0)),
+    el('span', { class: 'kn-name' }, k.name, el('span', { class: 'kn-n' }, `${k.neu} neu`)),
+    el('span', { class: 'kn-z' }, `${name(k.neueste.from) || adresse(k.neueste.from)} — ${k.neueste.subject}`))));
+}
 function katGesehen(q) {
   const k = (zustand.meta?.kategorien || []).find(k => k.query === q); if (!k) return;
   const tab = document.querySelector(`#kategorien .kat[data-tag="${CSS.escape(k.tag)}"]`);
   tab?.classList.remove('hat-neue'); tab?.querySelector('.neu-n')?.remove(); tab?.querySelector('.neueste')?.remove();
   document.querySelector(`#kat-chips .chip[data-tag="${CSS.escape(k.tag)}"] .neu`)?.remove();
-  k.neu = 0; post('/casa/api/gesehen', { tag: k.tag }).catch(e => console.warn('gesehen', e));
+  k.neu = 0; zeigeKatNeu(); post('/casa/api/gesehen', { tag: k.tag }).catch(e => console.warn('gesehen', e));
 }
 async function suche(q, still = false) {
   // still: neu laden, Scroll-Position und Anzahl gezeigter Zeilen behalten (nach Rückgängig)
   const scroll = $('#liste-scroll').scrollTop, vorher = zustand.gezeigt;
   if (q !== zustand.query) auswahlLeeren();
   if (!still && q !== zustand.query && vollLesen()) setModus('uebersicht', true);   // neue Liste → Übersicht zeigen
-  zustand.query = q; $('#suche').value = q; markiereSuche(); katGesehen(q);
+  zustand.query = q; $('#suche').value = q; markiereSuche(); katGesehen(q); zeigeKatNeu();
   const ul = $('#threads');
   if (!still) ul.replaceChildren(el('li', { class: 'leer' }, 'Lade …'));
   try {
