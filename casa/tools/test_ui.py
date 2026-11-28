@@ -133,7 +133,7 @@ def casa_dateien(route):
 def neue_seite(b, w, h, filter=True, stand_takt=0):
     p = b.new_page(viewport={'width': w, 'height': h}, device_scale_factor=2)
     p.add_init_script(f'window.casaStandTakt = {stand_takt}')   # Nachladen nur im eigenen Test
-    p.route('https://casapicante.duckdns.org/casa.*', casa_dateien)
+    p.route('https://casapicante.duckdns.org/casa*.{css,js}', casa_dateien)
     p.jsfehler = []
     p.on('pageerror', lambda e: p.jsfehler.append(str(e)))
     p.goto(basis); p.wait_for_selector('.thr')
@@ -581,7 +581,7 @@ try:
            and r_st.headers.get('X-Frame-Options') == 'SAMEORIGIN', 'nur /assistent einbettbar (eigene Subdomains), Rest bleibt SAMEORIGIN')
         MAIL = 'https://mail.casapicante.duckdns.org'
         ga = b.new_context(viewport={'width': 1280, 'height': 860})
-        ga.route('https://casapicante.duckdns.org/casa.*', casa_dateien)
+        ga.route('https://casapicante.duckdns.org/casa*.{css,js}', casa_dateien)
         ga.route('https://casapicante.duckdns.org/api/taskbar.php', lambda r: r.fulfill(json={'apps': [
             {'nr': 1, 'name': 'Garten', 'url': 'https://garten.casapicante.duckdns.org/', 'icon': '<circle cx="12" cy="12" r="5"/>'}]}, headers={'Access-Control-Allow-Origin': '*'}))
         def zur_mail(r):   # mail.… → lokaler Testserver (ohne Origin, wie hinter NPM gleiche Herkunft)
