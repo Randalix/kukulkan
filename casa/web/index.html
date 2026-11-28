@@ -14,8 +14,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mail">
-<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=7">
-<script src="https://casapicante.duckdns.org/casa.js?v=7" defer></script>
+<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=8">
+<script src="https://casapicante.duckdns.org/casa.js?v=8" defer></script>
 <style>
   :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: clamp(300px, 25vw, 380px); --ki-schiene: 52px; --spalte-v: clamp(380px, 36vw, 720px); --spalte-r: clamp(400px, 34vw, 680px); --unten: 0px; }
   * { box-sizing: border-box; }
@@ -1398,6 +1398,8 @@ $('#ki-form').addEventListener('submit', e => { e.preventDefault(); const t = $(
 $('#ki-text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#ki-form').requestSubmit(); } });
 $('#ki-text').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, innerHeight * 0.45) + 'px'; });
 for (const b of document.querySelectorAll('#ki-schnell [data-prompt]')) b.addEventListener('click', () => kiFrage(b.dataset.prompt));
+// Taskbar-✦ (casa.js) öffnet hier den eigenen Assistenten statt der Seitenleiste
+document.addEventListener('casa-assistent', e => { e.preventDefault(); kiOeffnen(); $('#ki-text').focus(); });
 $('#ki-sortieren').addEventListener('click', sortieren);
 $('#ki-regel').addEventListener('click', () => regel());
 $('#ki-regeln').addEventListener('click', regelListe);

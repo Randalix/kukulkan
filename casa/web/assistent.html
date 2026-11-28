@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="de" data-casa-taskbar="aus">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistent</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=7">
+<script src="https://casapicante.duckdns.org/casa.js?v=7"></script>
+<!-- Assistent für alle eigenen Apps: eingebettet von casa.js (Taskbar ✦) als Seitenleiste.
+     Kontext (App, Titel, URL, markierter Text, Seitentext) kommt per postMessage von der Seite.
+     Antwort: lokales Modell (/casa/api/chat) oder ein Codeman-Agent (/casa/api/codeman/*).
+     Plan: wiki „Mail-App — Assistent an Codeman-Cases übergeben (Plan)“, Phase 3. -->
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: var(--papier); color: var(--text); font: 15px/1.45 var(--sans); }
+  .kopf { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--linie); }
+  .kopf h1 { flex: 1; margin: 0; font: 600 17px/1.2 var(--serif); }
+  .kopf h1 small { font: 11px var(--sans); color: var(--leise); }
+  select, button, textarea { font: inherit; color: inherit; }
+  #ziel { max-width: 150px; font-size: 13px; padding: 4px 6px; border: 1px solid var(--linie); border-radius: 8px; background: var(--karte); }
+  #ziel.codeman { border-color: var(--akzent); color: var(--akzent); }
+  .ic { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 1px solid var(--linie); border-radius: 50%; background: var(--karte); cursor: pointer; }
+  #kontext { flex: none; padding: 6px 12px; font-size: 12px; color: var(--leise); border-bottom: 1px solid var(--linie); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #verlauf { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+  .blase { max-width: 100%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .blase.ich { align-self: flex-end; background: var(--akzent); color: var(--akzent-text); border-bottom-right-radius: 4px; }
+  .blase.ki { align-self: flex-start; background: var(--karte); border: 1px solid var(--linie); border-bottom-left-radius: 4px; }
+  .blase.sys { align-self: center; color: var(--leise); font-size: 12px; text-align: center; }
+  .blase a { display: block; margin-top: 6px; font-size: 12px; color: var(--akzent); }
+  form { flex: none; display: flex; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--linie); }
+  textarea { flex: 1; min-height: 44px; max-height: 40vh; resize: none; padding: 9px 10px; border: 1px solid var(--linie); border-radius: 12px; background: var(--karte); }
+  .senden { padding: 0 14px; border: 0; border-radius: 12px; background: var(--akzent); color: var(--akzent-text); font-weight: 600; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="kopf">
+  <h1>✦ Assistent <small id="modell">lokal</small></h1>
+  <select id="ziel" aria-label="Wer antwortet" title="Lokales Modell oder ein Codeman-Agent (Case)"><option value="">lokal</option></select>
+  <button class="ic" id="zu" type="button" aria-label="Assistent schließen" title="Schließen">✕</button>
+</div>
+<div id="kontext">Kein Seitenkontext</div>
+<div id="verlauf" aria-live="polite">
+  <div class="blase sys">Fragen zu dieser Seite: das lokale Modell antwortet, die Seite verlässt das Haus nicht. Oder oben einen Codeman-Agenten wählen (z. B. Shopping); er bekommt die Seite als Daten und arbeitet auf Albus.</div>
+</div>
+<form id="form">
+  <textarea id="text" rows="1" placeholder="Frag zu dieser Seite …" aria-label="Nachricht an den Assistenten"></textarea>
+  <button class="senden" type="submit">Senden</button>
+</form>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const ERLAUBT = /^https:\/\/([a-z0-9-]+\.)?casapicante\.duckdns\.org$/;
+const eltern = window.parent !== window ? window.parent : null;
+let seite = null, elternOrigin = null, laeuft = false;
+const verlauf = [];
+const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (v == null) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v); } e.append(...kids.filter(k => k != null)); return e; };
+const blase = (art, t) => { const b = el('div', { class: 'blase ' + art }, t); $('#verlauf').append(b); $('#verlauf').scrollTop = 1e9; return b; };
+async function api(pfad) { const r = await fetch(pfad, { headers: { Accept: 'application/json' } }); if (!r.ok) throw new Error(`${r.status} ${r.statusText}`); return r.json(); }
+async function post(pfad, d) {
+  const r = await fetch(pfad, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1', Accept: 'application/json' }, body: JSON.stringify(d) });
+  if (!r.ok) { let t = ''; try { t = (await r.json()).fehler || ''; } catch { } throw new Error(t || `${r.status} ${r.statusText}`); }
+  return r.json();
+}
+
+// Kontext von der einbettenden Seite (nur eigene Subdomains)
+addEventListener('message', e => {
+  if (!ERLAUBT.test(e.origin) || !e.data || e.data.typ !== 'casa-kontext') return;
+  elternOrigin = e.origin;
+  const d = e.data, s = v => String(v || '');
+  seite = { app: s(d.app).slice(0, 60), titel: s(d.titel).slice(0, 200), url: s(d.url).slice(0, 500), auswahl: s(d.auswahl).slice(0, 4000), text: s(d.text).slice(0, 16000) };
+  $('#kontext').textContent = `📄 ${seite.app || 'Seite'}${seite.titel ? ' · ' + seite.titel : ''}${seite.auswahl ? ' · Markierung' : ''}`;
+  $('#kontext').title = seite.url;
+});
+const kontextHolen = () => new Promise(fertig => {
+  if (!eltern) return fertig();
+  const alt = seite; eltern.postMessage({ typ: 'casa-kontext?' }, '*');   // Antwort prüft oben die Herkunft
+  let n = 0; const iv = setInterval(() => { if (seite !== alt || ++n > 10) { clearInterval(iv); fertig(); } }, 30);
+});
+$('#zu').addEventListener('click', () => eltern ? eltern.postMessage({ typ: 'casa-assistent-zu' }, elternOrigin || '*') : window.close());
+$('#zu').hidden = !eltern;
+addEventListener('keydown', e => { if (e.key === 'Escape' && eltern) { e.preventDefault(); $('#zu').click(); } });
+
+// Ziel: lokal oder Codeman-Case
+let casesGeladen = false;
+async function casesLaden() {
+  if (casesGeladen) return; casesGeladen = true;
+  try { const { cases } = await api('/casa/api/codeman/cases'); $('#ziel').append(el('optgroup', { label: 'Codeman-Agent' }, ...cases.map(c => el('option', { value: c }, c)))); }
+  catch (e) { casesGeladen = false; }
+}
+$('#ziel').addEventListener('pointerdown', casesLaden); $('#ziel').addEventListener('focus', casesLaden);
+$('#ziel').addEventListener('change', e => {
+  const c = e.target.value; e.target.classList.toggle('codeman', !!c); $('#modell').hidden = !!c;
+  blase('sys', c ? `Ab jetzt antwortet der Codeman-Agent „${c}“. Er bekommt diese Seite als Daten und arbeitet auf Albus mit deinen Rechten.` : 'Ab jetzt antwortet wieder das lokale Modell.');
+});
+api('/casa/api/meta').then(m => { $('#modell').textContent = 'lokal · ' + (m.modell || '').replace(/-dense$/, ''); }).catch(() => { });
+
+function kontextText() {
+  if (!seite) return '';
+  return `App: ${seite.app}\nTitel: ${seite.titel}\nURL: ${seite.url}` + (seite.auswahl ? `\nMarkiert: ${seite.auswahl}` : '') + `\n\n${seite.text}`;
+}
+async function lokal(text) {
+  verlauf.push({ role: 'user', content: text });
+  const b = blase('ki', '…'), t0 = Date.now();
+  const iv = setInterval(() => { if (b.textContent.startsWith('…')) b.textContent = `… ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+  let antwort = '';
+  try {
+    const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ seite, verlauf }) });
+    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    const leser = r.body.getReader(), dec = new TextDecoder();
+    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); b.textContent = antwort; $('#verlauf').scrollTop = 1e9; }
+    if (!antwort) b.textContent = '(keine Antwort)';
+    verlauf.push({ role: 'assistant', content: antwort });
+  } catch (e) { b.textContent = 'Fehler: ' + e.message; verlauf.pop(); }
+  finally { clearInterval(iv); }
+}
+async function codeman(c, text) {
+  const b = blase('ki', `… ${c} startet`), t0 = Date.now();
+  const iv = setInterval(() => { const t = b.firstChild; if (t?.nodeType === 3 && t.textContent.startsWith('…')) t.textContent = `… ${c} arbeitet ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+  try {
+    const r = await post('/casa/api/codeman/frage', { case: c, text, app: seite?.app || 'Assistent', schluessel: (seite?.app || '') + '|' + (seite?.url || ''), kontext: kontextText() });
+    b.append(el('a', { href: r.link, target: '_blank', rel: 'noopener' }, 'in Codeman öffnen ↗'));
+    for (;;) {
+      await new Promise(ok => setTimeout(ok, 2500));
+      if (Date.now() - t0 > 30 * 60e3) { b.firstChild.textContent = 'Noch keine Antwort nach 30 min – in Codeman nachsehen.'; break; }
+      const st = await api(`/casa/api/codeman/status?sitzung=${encodeURIComponent(r.sitzung)}&gesendet=${r.gesendet}`);
+      if (st.stand === 'fertig') { b.firstChild.textContent = st.antwort; break; }
+      if (st.stand === 'weg') { b.firstChild.textContent = 'Der Agent wurde beendet.'; break; }
+    }
+  } catch (e) { b.firstChild.textContent = 'Fehler: ' + e.message; }
+  finally { clearInterval(iv); $('#verlauf').scrollTop = 1e9; }
+}
+$('#form').addEventListener('submit', async e => {
+  e.preventDefault(); const t = $('#text'), text = t.value.trim(); if (!text || laeuft) return;
+  t.value = ''; t.style.height = ''; laeuft = true; blase('ich', text);
+  try { await kontextHolen(); const c = $('#ziel').value; await (c ? codeman(c, text) : lokal(text)); } finally { laeuft = false; }
+});
+$('#text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#form').requestSubmit(); } });
+$('#text').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, innerHeight * 0.4) + 'px'; });
+kontextHolen();
+$('#text').focus();
+</script>
+</body>
+</html>
