@@ -618,7 +618,7 @@ async function suche(q, still = false) {
     $('#liste-scroll').scrollTop = still ? scroll : 0;
     $('#auswahl-keinspam').hidden = !/\btag:spam\b/.test(q);
     const tids = zustand.threads.map(t => t.thread_id);
-    if (!still || !tids.includes(vorschauFuer)) { vorschauFuer = null; if (tids[0] && vorschauAktiv()) vorschauZeigen(zustand.cursor && tids.includes(zustand.cursor) ? zustand.cursor : tids[0]); }
+    if (!still || !tids.includes(vorschauFuer)) { vorschauFuer = null; if (tids[0] && vorschauAktiv()) vorschauZeigen(zustand.cursor && tids.includes(zustand.cursor) ? zustand.cursor : tids[0], false); }
     vorladenListe(tids);
   } catch (e) { ul.replaceChildren(el('li', { class: 'fehler' }, 'Suche fehlgeschlagen: ' + e.message)); }
 }
@@ -661,12 +661,16 @@ function threadZeile(t) {
 }
 
 /* ---------- Vorschau beim Überfahren des Betreffs ---------- */
-let vorschauFuer = null, vorschauUhr = null;
+let vorschauFuer = null, vorschauUhr = null, gelesenUhr = null;
+// Vorschau so lange sichtbar = gelesen (nur bewusst gezeigt: Maus oder Cursor, nicht die automatisch gezeigte erste Mail)
+const VORSCHAU_GELESEN = 2000;   // ms (Joe 28.11.)
 const mitMaus = matchMedia('(hover: hover) and (pointer: fine)');
 const vorschauAktiv = () => !schmal.matches && document.body.dataset.modus === 'uebersicht';
-function vorschauZu() { clearTimeout(vorschauUhr); }
-async function vorschauZeigen(tid) {
-  if (!vorschauAktiv() || vorschauFuer === tid) return;
+function vorschauZu() { clearTimeout(vorschauUhr); clearTimeout(gelesenUhr); }
+async function vorschauZeigen(tid, bewusst = true) {
+  if (!vorschauAktiv()) return;
+  if (vorschauFuer === tid) { if (bewusst && !gelesenUhr) gelesenNach(tid); return; }
+  clearTimeout(gelesenUhr); gelesenUhr = null;
   const box = $('#vorschau');
   vorschauFuer = tid;
   let msgs, m, liste;
@@ -682,6 +686,15 @@ async function vorschauZeigen(tid) {
       el('small', {}, [voll(m.from), isNaN(datum) ? m.date : datum.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }),
         liste.length > 1 ? `${liste.length} Nachrichten` : null].filter(Boolean).join(' · '))),
     el('div', { class: 'vinhalt' }, m.body['text/html'] ? htmlRahmen(m.notmuch_id) : el('div', { class: 'text' }, m.body['text/plain'] || '')));
+  if (bewusst) gelesenNach(tid);
+}
+function gelesenNach(tid) {
+  clearTimeout(gelesenUhr);
+  gelesenUhr = setTimeout(() => {
+    gelesenUhr = null;
+    const t = zustand.threads.find(x => x.thread_id === tid);
+    if (vorschauFuer === tid && vorschauAktiv() && document.visibilityState === 'visible' && t?.tags.includes('unread')) gelesenBeimOeffnen(tid);
+  }, VORSCHAU_GELESEN);
 }
 const VORSCHAU_DELAY = 120;   // ms: kurz verweilen zeigt die Mail, Drüberfahren auf dem Weg zur Vorschau nicht (Joe 28.11.)
 function vorschauAn(el_, tid) {
