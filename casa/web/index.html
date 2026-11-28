@@ -14,8 +14,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mail">
-<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=9">
-<script src="https://casapicante.duckdns.org/casa.js?v=9" defer></script>
+<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=10">
+<script src="https://casapicante.duckdns.org/casa.js?v=10" defer></script>
 <style>
   :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: clamp(300px, 25vw, 380px); --ki-schiene: 52px; --spalte-v: clamp(380px, 36vw, 720px); --spalte-r: clamp(400px, 34vw, 680px); --unten: 0px; }
   * { box-sizing: border-box; }
@@ -408,7 +408,7 @@
     </div>
     <form class="antwort" id="antwort" hidden aria-label="Antworten">
       <div class="antwort-kopf"><span id="antwort-an"></span><button class="knopf klein" type="button" id="antwort-gross" title="Großer Editor mit Cc, Betreff und Zitat">⤢</button></div>
-      <textarea id="antwort-text" rows="1" placeholder="Antworten …" aria-label="Antwort"></textarea>
+      <textarea id="antwort-text" data-casa-diktat="#antwort .antwort-leiste" rows="1" placeholder="Antworten …" aria-label="Antwort"></textarea>
       <div class="antwort-leiste">
         <button class="knopf" type="button" id="antwort-ki" title="Entwurf vom lokalen Modell">✦ Entwurf</button>
         <span class="hinweis" id="antwort-hinweis"></span>
@@ -440,7 +440,7 @@
       <button class="chip" type="button" data-prompt="Was ist hier zu tun, bis wann?">Was ist zu tun?</button>
     </div>
     <form class="ki-eingabe" id="ki-form">
-      <textarea id="ki-text" rows="1" placeholder="Frag oder: „Regel: alles von X in Newsletter“" aria-label="Nachricht an den Assistenten"></textarea>
+      <textarea id="ki-text" data-casa-diktat rows="1" placeholder="Frag oder: „Regel: alles von X in Newsletter“" aria-label="Nachricht an den Assistenten"></textarea>
       <button class="knopf primaer" type="submit">Senden</button>
     </form>
   </aside>

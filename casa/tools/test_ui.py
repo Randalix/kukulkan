@@ -396,6 +396,8 @@ try:
         ok(p.locator('#antwort-senden').is_disabled() and 'Senden aus' in p.locator('#antwort-hinweis').inner_text(), 'Blase: Senden im Nur-Lesen-Modus aus')
         p.fill('#antwort-text', 'Zeile 1\nZeile 2\nZeile 3\nZeile 4')
         ok(p.locator('#antwort-text').bounding_box()['height'] > 70, 'Textfeld wächst mit')
+        ok(p.locator('#antwort .antwort-leiste > .casa-diktat:first-child').is_visible(), 'Diktier-Knopf vorne in der Antwort-Leiste')
+        ok(p.locator('#ki-text + .casa-diktat').count() == 1, 'Diktier-Knopf am Mail-Assistenten')
         if bilder: p.screenshot(path=str(bilder / 'breit-antwort-blase.png'))
         p.press('#antwort-text', 'Escape'); time.sleep(0.1)
         ok('offen' in bl.get_attribute('class'), 'Esc mit Text: Entwurf bleibt offen')

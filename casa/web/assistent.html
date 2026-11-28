@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Assistent</title>
 <link rel="icon" href="/favicon.svg">
-<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=9">
-<script src="https://casapicante.duckdns.org/casa.js?v=9"></script>
+<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=10">
+<script src="https://casapicante.duckdns.org/casa.js?v=10"></script>
 <!-- Assistent für alle eigenen Apps: eingebettet von casa.js (Taskbar ✦) als Seitenleiste.
      Kontext (App, Titel, URL, markierter Text, Seitentext) kommt per postMessage von der Seite.
      Antwort: lokales Modell (/casa/api/chat) oder ein Codeman-Agent (/casa/api/codeman/*).
@@ -45,7 +45,7 @@
   <div class="blase sys">Fragen zu dieser Seite: das lokale Modell antwortet, die Seite verlässt das Haus nicht. Oder oben einen Codeman-Agenten wählen (z. B. Shopping); er bekommt die Seite als Daten und arbeitet auf Albus.</div>
 </div>
 <form id="form">
-  <textarea id="text" rows="1" placeholder="Frag zu dieser Seite …" aria-label="Nachricht an den Assistenten"></textarea>
+  <textarea id="text" data-casa-diktat rows="1" placeholder="Frag zu dieser Seite …" aria-label="Nachricht an den Assistenten"></textarea>
   <button class="senden" type="submit">Senden</button>
 </form>
 <script>
