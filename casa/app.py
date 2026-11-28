@@ -349,7 +349,7 @@ def create_app():
 
     @app.route("/casa/api/codeman/cases")
     def codeman_cases():
-        return jsonify({"cases": codeman.cases()})
+        return jsonify({"cases": codeman.cases(), "themen": codeman.themen()})
 
     @app.route("/casa/api/codeman/frage", methods=["POST"])
     def codeman_frage():

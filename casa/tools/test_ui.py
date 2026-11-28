@@ -59,7 +59,7 @@ class FakeCodeman(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         p = self.path.split('?')[0]
-        if p == '/api/v1/cases': return self.ant([{'name': 'Shopping', 'location': 'linked-local'}, {'name': 'Familie', 'location': 'linked-local'}])
+        if p == '/api/v1/cases': return self.ant([{'name': 'Shopping', 'location': 'linked-local'}, {'name': 'Familie', 'location': 'linked-local'}, {'name': 'Rezepte', 'location': 'linked-local'}])
         if p == '/api/v1/sessions': return self.ant(list(cm['sitz'].values()))
         if p.endswith('/wait-output'): return self.ant({'wait': {'matched': True}})
         if p.endswith('/last-response'): return self.ant({'text': cm['sitz'][p.split('/')[4]]['_a']})
@@ -75,7 +75,7 @@ class FakeCodeman(BaseHTTPRequestHandler):
             def fertig():
                 time.sleep(0.5); s_.update(status='idle', isWorking=False, turnEndedAt=int(time.time() * 1000),
                                            _a=f'Shopping sagt: {frage} (Kontext: {"ja" if "<<<KONTEXT" in datei else "nein"})')
-            threading.Thread(target=fertig, daemon=True).start(); return self.ant({'delivered': True})
+            threading.Thread(target=fertig, daemon=True).start(); return self.ant({})   # echtes Codeman ohne wait: kein delivered
 cmsrv = ThreadingHTTPServer(('127.0.0.1', 0), FakeCodeman)
 threading.Thread(target=cmsrv.serve_forever, daemon=True).start()
 
@@ -423,7 +423,7 @@ try:
         p.click('#mail-scroll button:has-text("Verwerfen")') if p.locator('#mail-scroll button:has-text("Verwerfen")').count() else None
         time.sleep(0.4)
         sel = p.locator('#ki-ziel'); sel.focus(); p.wait_for_function("document.querySelectorAll('#ki-ziel option').length >= 3", timeout=5000)
-        ok(p.locator('#ki-ziel option').all_inner_texts() == ['lokal', 'Shopping', 'Familie'] or sorted(p.locator('#ki-ziel option').all_inner_texts()) == ['Familie', 'Shopping', 'lokal'], f'Ziel-Auswahl: lokal + Cases ({p.locator("#ki-ziel option").all_inner_texts()})')
+        ok(p.locator('#ki-ziel option').all_inner_texts() == ['lokal', 'Familie', 'Rezepte', 'Shopping'], f'Ziel-Auswahl: lokal + Cases ({p.locator("#ki-ziel option").all_inner_texts()})')
         sel.select_option('Shopping'); time.sleep(0.2)
         ok('codeman' in sel.get_attribute('class') and 'Codeman-Agent „Shopping“' in p.locator('#ki-verlauf .blase.sys').last.inner_text(), 'Umschalten auf Shopping mit Hinweis')
         p.fill('#ki-text', 'Wann kommt das Paket?'); p.press('#ki-text', 'Enter')
@@ -583,7 +583,8 @@ try:
         ga = b.new_context(viewport={'width': 1280, 'height': 860})
         ga.route('https://casapicante.duckdns.org/casa*.{css,js}', casa_dateien)
         ga.route('https://casapicante.duckdns.org/api/taskbar.php', lambda r: r.fulfill(json={'apps': [
-            {'nr': 1, 'name': 'Garten', 'url': 'https://garten.casapicante.duckdns.org/', 'icon': '<circle cx="12" cy="12" r="5"/>'}]}, headers={'Access-Control-Allow-Origin': '*'}))
+            {'nr': 1, 'name': 'Garten', 'url': 'https://garten.casapicante.duckdns.org/', 'icon': '<circle cx="12" cy="12" r="5"/>'},
+            {'nr': 2, 'name': 'Rezepte', 'url': 'https://rezepte.casapicante.duckdns.org/', 'icon': '<circle cx="12" cy="12" r="5"/>'}]}, headers={'Access-Control-Allow-Origin': '*'}))
         def zur_mail(r):   # mail.… → lokaler Testserver (ohne Origin, wie hinter NPM gleiche Herkunft)
             h = {k: v for k, v in r.request.headers.items() if k.lower() != 'origin'}
             r.fulfill(response=r.fetch(url=r.request.url.replace(MAIL + '/', basis), headers=h))
@@ -618,6 +619,24 @@ try:
         g.click('.casa-tb-ki'); time.sleep(0.3); g.keyboard.press('Escape'); time.sleep(0.2)
         ok(g.locator('.casa-ki').is_hidden(), 'Esc schließt die Leiste')
         ok(not g.jsfehler, f'keine JS-Fehler {g.jsfehler}')
+        # Themen-Agent: in Rezepte ist der Case „Rezepte“ vorgewählt (darf die Rezept-Dateien ändern)
+        ga.route('https://rezepte.casapicante.duckdns.org/', lambda r: r.fulfill(content_type='text/html', body=
+            '<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Blumenkohl Wings</title>'
+            '<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css"><script src="https://casapicante.duckdns.org/casa.js"></script></head>'
+            '<body><main><h1>Blumenkohl Wings</h1><p>1 Blumenkohl, 100 g Mehl.</p></main></body></html>'))
+        rz = ga.new_page(); rz.jsfehler = []; rz.on('pageerror', lambda e: rz.jsfehler.append(str(e)))
+        rz.goto('https://rezepte.casapicante.duckdns.org/'); rz.wait_for_selector('.casa-tb-ki')
+        rz.click('.casa-tb-ki'); fz = rz.frame_locator('.casa-ki iframe'); fz.locator('#text').wait_for(timeout=10000)
+        fz.locator('.blase.sys:has-text("Themen-Agent")').wait_for(timeout=8000)
+        ok(fz.locator('#ziel').input_value() == 'Rezepte' and 'codeman' in fz.locator('#ziel').get_attribute('class'), 'Rezepte: Themen-Agent „Rezepte“ vorgewählt')
+        n_starts = len(cm['starts'])
+        fz.locator('#text').fill('Mach es mit Reismehl'); fz.locator('#text').press('Enter')
+        fz.locator('.blase.ki:has-text("sagt")').wait_for(timeout=15000)
+        ok(cm['starts'][-1]['caseName'] == 'Rezepte' and len(cm['starts']) == n_starts + 1, f'Worker im Case Rezepte ({cm["starts"][-1]})')
+        auftrag = Path(cm['eingaben'][-1]['input'].split(' ')[1]).read_text()
+        ok('ändere die passende Datei direkt' in auftrag and 'Blumenkohl Wings' in auftrag, 'Auftrag: Änderung im Thema erlaubt, Rezept als Kontext')
+        if bilder: rz.screenshot(path=str(bilder / 'rezepte-assistent-thema.png'))
+        ok(not rz.jsfehler, f'keine JS-Fehler {rz.jsfehler}')
         ga.close()
         p = neue_seite(b, 1280, 860)
         ok(p.evaluate("!document.dispatchEvent(new CustomEvent('casa-assistent', {cancelable: true}))"), 'Mail fängt ✦ ab (eigener Assistent)')

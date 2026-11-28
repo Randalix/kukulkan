@@ -73,6 +73,7 @@ addEventListener('message', e => {
   seite = { app: s(d.app).slice(0, 60), titel: s(d.titel).slice(0, 200), url: s(d.url).slice(0, 500), auswahl: s(d.auswahl).slice(0, 4000), text: s(d.text).slice(0, 16000) };
   $('#kontext').textContent = `📄 ${seite.app || 'Seite'}${seite.titel ? ' · ' + seite.titel : ''}${seite.auswahl ? ' · Markierung' : ''}`;
   $('#kontext').title = seite.url;
+  themaWaehlen();
 });
 const kontextHolen = () => new Promise(fertig => {
   if (!eltern) return fertig();
@@ -84,14 +85,26 @@ $('#zu').hidden = !eltern;
 addEventListener('keydown', e => { if (e.key === 'Escape' && eltern) { e.preventDefault(); $('#zu').click(); } });
 
 // Ziel: lokal oder Codeman-Case
-let casesGeladen = false;
-async function casesLaden() {
-  if (casesGeladen) return; casesGeladen = true;
-  try { const { cases } = await api('/casa/api/codeman/cases'); $('#ziel').append(el('optgroup', { label: 'Codeman-Agent' }, ...cases.map(c => el('option', { value: c }, c)))); }
-  catch (e) { casesGeladen = false; }
+// Themen-Agent: in Apps mit eigenem Thema (Rezepte, Training, Garten, Wiki) ist der Codeman-Agent
+// des Themas vorgewählt; er darf dessen Dateien ändern. Wer selbst umstellt, behält seine Wahl.
+let casesGeladen = null, themen = {}, selbstGewaehlt = false;
+function casesLaden() {
+  return casesGeladen ||= api('/casa/api/codeman/cases').then(d => {
+    themen = d.themen || {};
+    $('#ziel').append(el('optgroup', { label: 'Codeman-Agent' }, ...d.cases.map(c => el('option', { value: c }, c))));
+  }).catch(e => { casesGeladen = null; });
+}
+async function themaWaehlen() {
+  if (selbstGewaehlt || !seite?.app) return;
+  await casesLaden();
+  const c = themen[seite.app];
+  if (!c || selbstGewaehlt || $('#ziel').value === c) return;
+  $('#ziel').value = c; $('#ziel').classList.add('codeman'); $('#modell').hidden = true;
+  blase('sys', `Hier antwortet der Themen-Agent „${c}“ (Codeman). Er darf die Dateien seines Themas ändern, z. B. ein Rezept anpassen. Oben auf „lokal“ umstellen, wenn die Seite das Haus nicht verlassen soll.`);
 }
 $('#ziel').addEventListener('pointerdown', casesLaden); $('#ziel').addEventListener('focus', casesLaden);
 $('#ziel').addEventListener('change', e => {
+  selbstGewaehlt = true;
   const c = e.target.value; e.target.classList.toggle('codeman', !!c); $('#modell').hidden = !!c;
   blase('sys', c ? `Ab jetzt antwortet der Codeman-Agent „${c}“. Er bekommt diese Seite als Daten und arbeitet auf Albus mit deinen Rechten.` : 'Ab jetzt antwortet wieder das lokale Modell.');
 });
