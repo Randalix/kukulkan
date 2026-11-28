@@ -26,6 +26,7 @@ sys.path.insert(0, str(HIER.parent / "server" / "src"))
 import kukulkan  # noqa: E402
 
 sys.path.insert(0, str(HIER))
+import kachel  # noqa: E402
 import ki  # noqa: E402
 import push  # noqa: E402
 import regeln  # noqa: E402
@@ -247,9 +248,18 @@ def create_app():
                 eintrag = schnappschuesse.pop(str(d.get("token")), None)
             if not eintrag:
                 abort(410, description="Rückgängig nicht mehr möglich")
-            return jsonify({"wiederhergestellt": regeln.rueckgaengig(eintrag[1])})
+            n = regeln.rueckgaengig(eintrag[1])
+            try:
+                kachel.schreiben()
+            except Exception as e:
+                app.logger.warning("kachel: %s", e)
+            return jsonify({"wiederhergestellt": n})
         ids = thread_ids()
         vorher = regeln.aktion(ids, name)
+        try:
+            kachel.schreiben()
+        except Exception as e:   # Startseiten-Zähler darf keine Aktion scheitern lassen
+            app.logger.warning("kachel: %s", e)
         token = _uuid.uuid4().hex
         with schnapp_lock:
             jetzt = _time.time()

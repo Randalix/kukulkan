@@ -26,6 +26,13 @@ KONTEN = {
     "j.heintz.90@gmail.com": ("INBOX", "[Google Mail]/Spam"),
 }
 ZURUECK = "kein-spam"            # Marker von der Aktion „Kein Spam“
+
+
+def anbieter_spam_query() -> str:
+    """Mails, die der Anbieter selbst in den Spam-Ordner gelegt hat (und nirgends sonst liegen)."""
+    spam = " or ".join(f'folder:"{k}/{v[1]}"' for k, v in KONTEN.items())
+    ein = " or ".join(f'folder:"{k}/{v[0]}"' for k, v in KONTEN.items())
+    return f"({spam}) and not ({ein})"
 UID_RE = re.compile(r",U=\d+")
 LOG = Path(os.getenv("CASA_CONFIG_DIR", os.path.expanduser("~/.config/mail-web"))) / "spamordner.log"
 MAX = 100                        # mehr Dateien pro Lauf → nichts tun, nur melden

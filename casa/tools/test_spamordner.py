@@ -171,6 +171,19 @@ ok(lauf(max_dateien=2) == 0 and ausgabe[0].startswith("ABBRUCH: 3 Dateien"), f"�
 ok(all(near_ort(n)[0].startswith(RIOT + "/INBOX/") for n in ("r4", "r5", "r6")), "nichts verschoben")
 ok(lauf() == 3, "mit normaler Grenze: 3 verschoben")
 
+print("Anbieter-Spam gar nicht erst in den Posteingang (regeln.batch)")
+mail(far / RIOT / "Junk", "rj2", "neu im Junk"); mail(far / GMAIL / "[Google Mail]/Spam", "gj2", "neu im Gmail-Spam")
+mail(far / RIOT / "INBOX", "rd", "Posteingang und Junk"); mail(far / RIOT / "Junk", "rd", "Posteingang und Junk")
+sync()
+sh("notmuch", "tag", "+new", "--", "id:rj2@test or id:gj2@test or id:rd@test")
+(tmp / "batch").write_text(regeln.batch_text([]))
+sh("notmuch", "tag", "--batch", f"--input={tmp / 'batch'}")
+zeigt = lambda n: sh("notmuch", "search", "--exclude=false", "--output=tags", f"id:{n}@test").split()
+ok(all("spam" in zeigt(n) and "inbox" not in zeigt(n) for n in ("rj2", "gj2")), "neu im Spam-Ordner → spam, nicht im Posteingang")
+ok("inbox" in zeigt("rd") and "spam" not in zeigt("rd"), "liegt auch im Posteingang → bleibt unangetastet")
+ausgabe.clear(); lauf(True)
+ok(ausgabe == ["nichts zu tun"], f"Spamordner verschiebt danach nichts ({ausgabe})")
+
 print("Hook-Aufruf")
 r = subprocess.run([sys.executable, str(Path(so.__file__)), "--trocken"], capture_output=True, text=True,
                    env={**os.environ, "NOTMUCH_CONFIG": "/nonexistent"})

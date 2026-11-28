@@ -144,6 +144,18 @@ antwort["code"] = 410
 r = push.senden({"titel": "x", "text": "y", "thread": "", "tag": "t"})
 ok(r["weg"] == 1 and push.abos() == [], f"410 → Abo entfernt ({r})")
 
+print("Startseiten-Kachel")
+(tmp / "web" / "api").mkdir(parents=True)
+(tmp / "casa" / "kachel-ziel").write_text(str(tmp / "web" / "api" / "mail.json"))
+benachrichtigen.main([])
+k = json.loads((tmp / "web" / "api" / "mail.json").read_text())
+soll = int(nm("count", f"({regeln.wichtig_query()}) and tag:unread"))
+ok(k["n"] == soll and k["text"] == f"{soll} neu" and set(k) == {"n", "text", "stand"}, f"Zähler = ungelesene in „Wichtig“, nur die Zahl ({k})")
+ok(oct(os.stat(tmp / "web" / "api" / "mail.json").st_mode & 0o777) == "0o644", "für Apache lesbar")
+(tmp / "casa" / "kachel-ziel").write_text("/etc/passwd")
+import kachel  # noqa: E402
+ok(kachel.schreiben() is None, "Ziel ohne .json wird verweigert")
+
 print("Hook-Aufruf")
 r = subprocess.run([sys.executable, str(Path(benachrichtigen.__file__))], capture_output=True, text=True,
                    env={**os.environ, "NOTMUCH_CONFIG": "/nonexistent"})

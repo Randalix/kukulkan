@@ -19,6 +19,7 @@ from typing import Any, Dict, List
 
 import notmuch2
 
+import kachel
 import push
 import regeln
 
@@ -103,6 +104,11 @@ def main(argv=None) -> int:
     except Exception as e:   # Hook darf notmuch new nie stören
         print(f"benachrichtigen: {e}", file=sys.stderr)
         _log(f"FEHLER {e}")
+    if not a.trocken:
+        try:
+            kachel.schreiben()     # Zähler auf der Startseite frisch halten
+        except Exception as e:
+            print(f"kachel: {e}", file=sys.stderr)
     return 0
 
 

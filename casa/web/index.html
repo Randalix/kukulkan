@@ -739,6 +739,20 @@ function nachbar(tid, weg) {
 }
 let metaUhr;
 const ladeMetaBald = () => { clearTimeout(metaUhr); metaUhr = setTimeout(ladeMeta, 800); };
+// Öffnen = gelesen (still: kein Toast, Zeile bleibt stehen, auch in „Ungelesen“)
+async function gelesenBeimOeffnen(tid) {
+  try { await post('/casa/api/aktion', { threads: [tid], aktion: 'gelesen' }); } catch (e) { console.warn('gelesen', e); return; }
+  threadCache.delete(tid);
+  for (const m of zustand.thread === tid ? zustand.msgs || [] : []) m.tags = m.tags.filter(x => x !== 'unread');
+  const t = zustand.threads.find(x => x.thread_id === tid);
+  if (t && zeileVon(tid)) {
+    t.tags = t.tags.filter(x => x !== 'unread');
+    const z = threadZeile(t); zeileVon(tid).replaceWith(z);
+    z.classList.toggle('cursor', zustand.cursor === tid);
+    z.querySelector('.thr')?.setAttribute('aria-current', zustand.thread === tid);
+  } else if (t) t.tags = t.tags.filter(x => x !== 'unread');
+  ladeMetaBald();
+}
 async function aktion(tids, name) {
   tids = [...new Set(tids.filter(Boolean))]; if (!tids.length) return;
   const vorher = Object.fromEntries(tids.map(tid => [tid, zustand.threads.find(x => x.thread_id === tid)]));
@@ -876,6 +890,7 @@ async function oeffneJetzt(tid, push = true) {
     $('#mail-titel').textContent = liste[0]?.subject || '(kein Betreff)';
     $('#mail-aktionen').hidden = false;
     box.replaceChildren(...liste.map((m, i) => nachricht(m, i === liste.length - 1 || m.tags.includes('unread'))));
+    if (msgs.some(m => m.tags.includes('unread'))) gelesenBeimOeffnen(tid);
     box.querySelector('.msg[open]:last-of-type')?.scrollIntoView({ block: 'start' });
     if (liste.length === 1) box.scrollTop = 0;
     kiKontext(); katWahlSetzen(); antwortZeigen();

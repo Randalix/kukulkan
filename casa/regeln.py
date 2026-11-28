@@ -202,7 +202,10 @@ def gelernt_speichern(absender: Dict[str, str]) -> None:
 
 
 def batch_text(liste: List[Dict[str, Any]]) -> str:
-    zeilen = ["# erzeugt von mail_web/casa/regeln.py – nicht von Hand ändern"]
+    import spamordner
+    zeilen = ["# erzeugt von mail_web/casa/regeln.py – nicht von Hand ändern",
+              # Anbieter-Spam (Junk / Gmail-Spam) gar nicht erst in den Posteingang (Joe 2026-11-28)
+              f"+spam -inbox -- tag:new and {spamordner.anbieter_spam_query()}"]
     for r in liste:
         if not r.get("aktiv", True):
             continue
