@@ -18,7 +18,7 @@
 <script src="https://casapicante.duckdns.org/casa.js" defer></script>
 <style>
   :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: clamp(300px, 25vw, 380px); --ki-schiene: 52px; --spalte-v: clamp(380px, 36vw, 720px); --spalte-r: clamp(400px, 34vw, 680px); --unten: 0px;
-    --neu: #1e7e34; --neu-text: #fff; /* Zähler „neu“ */ }
+    --neu: #1e7e34; /* Zähler „neu“ */ }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 15px/1.45 var(--sans); display: flex; flex-direction: column; overflow: hidden; }
@@ -68,7 +68,7 @@
   #kategorien .kat[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--akzent); color: var(--akzent); }
   #kategorien .kat-kopf { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; }
   #kategorien .kat.hat-neue .kat-kopf { font-weight: 600; }
-  #kategorien .neu-n { background: var(--neu); color: var(--neu-text); border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; line-height: 19px; }
+  #kategorien .neu-n { background: var(--neu); color: var(--text-auf-farbe); border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; line-height: 19px; }
   #kategorien .neueste { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--leise); font-size: 12.5px; }
   .tags { flex: none; margin: -6px 14px 14px; padding: 8px 12px; display: none; flex-wrap: wrap; gap: 6px; max-height: 30vh; overflow: auto; }
   .tags.offen { display: flex; }
@@ -300,11 +300,11 @@
   /* Handy: Kategorien mit neuer Post als Zeilen über der Liste (wie die Gmail-App) */
   #kat-neu { display: none; }
   #kat-neu .kn { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; width: 100%; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--linie); background: color-mix(in srgb, var(--papier2) 55%, transparent); text-align: left; cursor: pointer; }
-  #kat-neu .kn-ic { grid-row: span 2; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--neu); color: var(--neu-text); font: 600 13px/1 var(--sans); }
+  #kat-neu .kn-ic { grid-row: span 2; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--neu); color: var(--text-auf-farbe); font: 600 13px/1 var(--sans); }
   #kat-neu .kn-name { font-weight: 600; display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-  #kat-neu .kn-n { color: var(--neu-text); background: var(--neu); border-radius: 999px; padding: 0 7px; font-size: 11px; font-weight: 600; }
+  #kat-neu .kn-n { color: var(--text-auf-farbe); background: var(--neu); border-radius: 999px; padding: 0 7px; font-size: 11px; font-weight: 600; }
   #kat-neu .kn-z { grid-column: 2 / -1; color: var(--leise); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #kat-chips .n.neu { background: var(--neu); color: var(--neu-text); opacity: 1; border-radius: 999px; padding: 0 6px; font-size: 11px; }
+  #kat-chips .n.neu { background: var(--neu); color: var(--text-auf-farbe); opacity: 1; border-radius: 999px; padding: 0 6px; font-size: 11px; }
   @media (max-width: 760px) {
     :root { --unten: calc(56px + env(safe-area-inset-bottom)); }
     /* Suche nur auf Abruf (Lupe oben), Neue Mail ebenfalls oben → eine Zeile mehr für Mails */
