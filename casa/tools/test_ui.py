@@ -171,6 +171,7 @@ try:
         ok(p.evaluate('document.body.dataset.modus') == 'lesen' and p.locator('#mail').is_visible() and p.locator('#ki-schiene').is_visible(), 'Lese-Modus: Mail offen, Assistent als Schiene')
         mb = p.locator('#mail').bounding_box(); ab = p.locator('#app').bounding_box()
         ok(not p.locator('#liste').is_visible(), 'Lese-Modus: Übersicht ganz ausgeblendet')
+        ok(not p.locator('#filter').is_visible() and not p.locator('#kategorien').is_visible() and mb['y'] < 90, f'Lese-Modus: Filter und Tabs aus, Mail beginnt oben ({mb["y"]:.0f}px)')
         ok(mb['width'] <= 990 and abs(mb['x'] + mb['width'] / 2 - 720) < 10, f'Lese-Modus: Thread mittig ({mb["x"]:.0f}+{mb["width"]:.0f})')
         ok('✉' in p.locator('#ki-kontext').text_content(), 'Assistent kennt den Kontext')
         if bilder: p.screenshot(path=str(bilder / 'breit-mail.png'))
@@ -182,8 +183,8 @@ try:
         p.keyboard.press('/'); time.sleep(0.5)
         ok(p.evaluate('document.body.dataset.modus') == 'uebersicht' and p.evaluate('document.activeElement.id') == 'suche', '„/“ aus dem Thread: Übersicht + Suchfeld')
         p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] .inhalt > *'); time.sleep(0.4)
-        p.locator('#kategorien .kat').first.click(); time.sleep(0.6)
-        ok(p.evaluate('document.body.dataset.modus') == 'uebersicht', 'Kategorie-Tab aus dem Thread: Übersicht')
+        p.evaluate("suche(zustand.meta.kategorien[0].query)"); time.sleep(0.6)
+        ok(p.evaluate('document.body.dataset.modus') == 'uebersicht', 'Filterwechsel aus dem Thread: Übersicht')
         p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] .inhalt > *')
         # HTML-Mail: Sandbox-Iframe ohne Skripte
         such(p, 'subject:"test mail eml parser"'); time.sleep(0.6)
@@ -191,8 +192,13 @@ try:
         ok(html_thr.count() >= 1, 'Suche findet HTML-Testmail')
         if html_thr.count():
             html_thr.first.click(); p.wait_for_selector('.msg[open]')
-            knopf = p.locator('.msg[open] .umschalter .knopf').first
-            ok(knopf.count() and knopf.inner_text() == 'Als Text', 'HTML-Mail startet in der HTML-Ansicht')
+            knopf = p.locator('.msg[open] summary .umschalt').first
+            ok(knopf.count() and knopf.inner_text() == 'Als Text', 'HTML-Mail startet in der HTML-Ansicht, Umschalter in der Kopfzeile')
+            fr0 = p.locator('.msg[open] .inhalt').first.bounding_box(); sm = p.locator('.msg[open] summary').first.bounding_box()
+            ok(fr0['y'] - (sm['y'] + sm['height']) < 6, 'kein eigener Umschalter-Absatz über dem Inhalt')
+            knopf.click(); time.sleep(0.3)
+            ok(p.locator('.msg[open] iframe.htmlrahmen').count() == 0 and knopf.inner_text() == 'Als HTML' and p.locator('.msg[open]').count() >= 1, 'Umschalter zeigt Text, Mail bleibt offen')
+            knopf.click(); p.wait_for_selector('.msg[open] iframe.htmlrahmen')
             fr = p.locator('.msg[open] iframe.htmlrahmen')
             ok(fr.count() == 1, 'HTML-Mail im Iframe')
             if fr.count():
@@ -217,6 +223,7 @@ try:
         p.wait_for_function("() => [...document.querySelectorAll('.blase.ki')].pop()?.textContent.includes('Kontext')")
         ok(p.locator('.blase.ich').last.inner_text() == 'Hallo', 'Assistent: Frage erscheint')
         ok(p.locator('.blase.ki').last.inner_text() == 'Fake-Antwort (Kontext: ja)', 'Chat streamt Antwort mit Mail-Kontext')
+        p.evaluate("setModus('uebersicht')"); time.sleep(0.3)   # Tabs gibt es nur in der Übersicht
         ok(p.locator('#kategorien .kat').count() == 9 and p.locator('#kategorien .kat:has-text("Unwichtig")').count() == 1, 'Kategorien als Tab-Leiste (inkl. Unwichtig)')
         ok(p.locator('#kategorien .neu-n, #kategorien .neueste').count() == 0, 'Tabs: erster Aufruf zählt ab jetzt, kein Altbestand als neu')
         # Gmail-Prinzip: „N neu“ + neueste Mail seit dem letzten Öffnen der Kategorie

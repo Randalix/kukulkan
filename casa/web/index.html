@@ -150,6 +150,9 @@
   .text details summary { cursor: pointer; font-size: 13px; }
   .htmlrahmen { width: 100%; height: 60vh; border: 0; margin-top: 12px; background: #fff; border-radius: 8px; }
   .umschalter { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .umschalt { margin-right: 10px; padding: 1px 8px; font-size: 12px; border: 1px solid var(--linie); border-radius: 999px; background: none; color: var(--leise); vertical-align: 1px; }
+  .umschalt:hover { color: var(--text); border-color: var(--leise); }
+  .msg:not([open]) .umschalt { display: none; }
   .anh { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
   .anh a { text-decoration: none; color: var(--text); border: 1px solid var(--linie); border-radius: 8px; padding: 4px 8px; font-size: 13px; background: var(--papier); }
   .anh a:hover { border-color: var(--akzent); }
@@ -247,7 +250,7 @@
 
   /* Lesen (Joe 28.11.): Übersicht ganz aus, Thread mittig; Klick auf den freien Hintergrund → Übersicht */
   @media (min-width: 761px) {
-    body[data-modus="lesen"] #liste { display: none; }
+    body[data-modus="lesen"] #liste, body[data-modus="lesen"] #filter, body[data-modus="lesen"] #kategorien, body[data-modus="lesen"] #tags { display: none; }
     body[data-modus="lesen"] #app { grid-template-columns: minmax(0, 1fr) var(--spalte-r); cursor: zoom-out; }
     body[data-modus="lesen"] #app > * { cursor: auto; }
     body[data-modus="lesen"] #mail { width: min(100%, 980px); justify-self: center; }
@@ -875,22 +878,21 @@ function nachricht(m, offen) {
   const an = [...(m.to || []), ...(m.cc || [])].map(voll).join(', ');
   const vorschau = (m.body['text/plain'] || '').replace(/\s+/g, ' ').slice(0, 120);
   const inhalt = el('div', { class: 'inhalt' });
+  // HTML/Text-Umschalter sitzt klein in der Kopfzeile (eigene Zeile kostete Lesefläche)
+  let modus = m.body['text/html'] ? 'html' : 'text';   // HTML zuerst
+  const ziel = el('div');
+  const zeige = () => ziel.replaceChildren(modus === 'html' ? htmlRahmen(mid) : textMitZitaten(m.body['text/plain']));
+  const sw = m.body['text/html'] ? el('button', { class: 'umschalt', type: 'button', title: 'Zwischen HTML- und Textansicht wechseln', onclick: e => {
+    e.preventDefault(); e.stopPropagation();
+    modus = modus === 'html' ? 'text' : 'html'; e.currentTarget.textContent = modus === 'html' ? 'Als Text' : 'Als HTML'; zeige(); } }, 'Als Text') : null;
   const d = el('details', { class: 'msg', open: offen, 'data-message': mid },
     el('summary', {}, el('span', { class: 'av', 'aria-hidden': 'true' }, initial(m.from)),
       el('span', { class: 'von' }, el('b', { title: voll(m.from) }, name(m.from) || adresse(m.from), el('span', { class: 'adr' }, ' <' + adresse(m.from) + '>')), el('small', { class: 'an', title: an }, 'an ' + (an || '—')), el('small', { class: 'vorschau' }, vorschau)),
-      el('span', { class: 'datum' }, new Date(m.date).toString() !== 'Invalid Date' ? new Date(m.date).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : m.date)),
+      el('span', { class: 'datum' }, sw, new Date(m.date).toString() !== 'Invalid Date' ? new Date(m.date).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : m.date)),
     inhalt);
   let gebaut = false;
   const baue = () => {
     if (gebaut) return; gebaut = true;
-    let modus = m.body['text/html'] ? 'html' : 'text';   // HTML zuerst, Text per Umschalter
-    const ziel = el('div');
-    const zeige = () => ziel.replaceChildren(modus === 'html' ? htmlRahmen(mid) : textMitZitaten(m.body['text/plain']));
-    if (m.body['text/html']) {
-      const sw = el('div', { class: 'umschalter' },
-        el('button', { class: 'knopf', type: 'button', onclick: () => { modus = modus === 'html' ? 'text' : 'html'; sw.firstChild.textContent = modus === 'html' ? 'Als Text' : 'Als HTML'; zeige(); } }, modus === 'html' ? 'Als Text' : 'Als HTML'));
-      inhalt.append(sw);
-    }
     inhalt.append(ziel); zeige();
     const anh = (m.attachments || []).filter(a => a.filename);
     if (anh.length) inhalt.append(el('div', { class: 'anh' }, anh.map((a, i) =>
