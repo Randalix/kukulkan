@@ -504,8 +504,11 @@ function kiSchublade(auf) { document.body.classList.toggle('ki-offen', auf); if 
 $('#ki-auf').addEventListener('click', () => kiSchublade(!document.body.classList.contains('ki-offen')));
 $('#ki-zu').addEventListener('click', () => kiSchublade(false));
 const vollLesen = () => !schmal.matches && document.body.dataset.modus === 'lesen';   // Liste ausgeblendet
-// Lesen: Klick auf den freien Hintergrund neben dem Thread → zurück zur Übersicht
-$('#app').addEventListener('click', e => { if (e.target === e.currentTarget && !schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); });
+// Lesen: Klick auf den freien Hintergrund neben dem Thread → zurück zur Übersicht.
+// Nur wenn auch das Drücken dort begann: Ziehen aus dem Text-/Antwortfeld nach draußen meldet sonst einen Klick auf #app (gemeinsamer Vorfahr)
+let appDruckStart = null;
+$('#app').addEventListener('pointerdown', e => { appDruckStart = e.target; });
+$('#app').addEventListener('click', e => { if (e.target === e.currentTarget && appDruckStart === e.currentTarget && !schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); });
 
 /* ---------- Modi (ab 761 px): Übersicht ↔ Lesen; Assistent einklappbar (ab 1181 px) ---------- */
 const breit = matchMedia('(min-width: 1181px)');

@@ -261,6 +261,12 @@ try:
         p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] .inhalt > *'); time.sleep(0.4)
         p.mouse.click(mb['x'] + 200, mb['y'] + 120); time.sleep(0.4)
         ok(p.evaluate('document.body.dataset.modus') == 'lesen', 'Klick in den Thread bleibt im Thread')
+        tb = p.locator('#antwort-text').bounding_box()
+        if tb:   # Ziehen aus dem Antwortfeld hinaus auf den Hintergrund: bleibt im Thread
+            p.mouse.move(tb['x'] + 20, tb['y'] + tb['height'] / 2); p.mouse.down(); p.mouse.move(ab['x'] + 6, tb['y'] + tb['height'] / 2, steps=5); p.mouse.up(); time.sleep(0.4)
+            ok(p.evaluate('document.body.dataset.modus') == 'lesen', 'Ziehen aus dem Antwortfeld nach draußen bleibt im Thread')
+            p.evaluate('document.activeElement.blur()')
+        else: ok(False, 'Antwortfeld sichtbar für Zieh-Test')
         p.keyboard.press('/'); time.sleep(0.5)
         ok(p.evaluate('document.body.dataset.modus') == 'uebersicht' and p.evaluate('document.activeElement.id') == 'suche', '„/“ aus dem Thread: Übersicht + Suchfeld')
         p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] .inhalt > *'); time.sleep(0.4)
