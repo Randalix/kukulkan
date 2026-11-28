@@ -182,6 +182,11 @@ def main(argv=None) -> int:
             log(f"Themen: {themen()} neu")
         except Exception as e:
             log(f"FEHLER Themen: {e}"); rc = 1
+    try:   # frisch als wichtig eingeordnete Mails aufs Handy melden (nur < 24 h, je Mail einmal)
+        import benachrichtigen
+        benachrichtigen.lauf()
+    except Exception as e:
+        log(f"FEHLER Benachrichtigen: {e}"); rc = 1
     log(f"{'Nachsortieren' if a.nachsortieren else 'Morgenlauf'} fertig ({time.time() - t0:.0f} s)")
     return rc
 

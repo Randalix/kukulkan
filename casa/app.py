@@ -11,6 +11,7 @@ prüfen Origin. Der Assistent (casa/ki.py) macht nur Vorschläge; angewendet wir
 """
 import argparse
 import json
+import mimetypes
 import os
 import re
 import sys
@@ -26,6 +27,7 @@ import kukulkan  # noqa: E402
 
 sys.path.insert(0, str(HIER))
 import ki  # noqa: E402
+import push  # noqa: E402
 import regeln  # noqa: E402
 import morgens  # noqa: E402
 
@@ -63,6 +65,28 @@ def create_app():
     # Upstream-Endpunkte für "/" und "/<path>" auf unsere Seite umbiegen.
     app.view_functions["send_index"] = index
     app.view_functions["send_js"] = index
+
+    mimetypes.add_type("application/manifest+json", ".webmanifest")
+
+    # ---- Web Push: Handy meldet sich an, Server schickt bei wichtigen neuen Mails ----
+    @app.route("/casa/api/push/schluessel")
+    def push_schluessel():
+        return jsonify({"schluessel": push.oeffentlich(), "geraete": len(push.abos())})
+
+    @app.route("/casa/api/push/abo", methods=["POST"])
+    def push_abo():
+        d = request.get_json(silent=True) or {}
+        n = push.anmelden(d.get("abo") or {}, request.headers.get("User-Agent", ""))
+        return jsonify({"geraete": n})
+
+    @app.route("/casa/api/push/abmelden", methods=["POST"])
+    def push_abmelden():
+        d = request.get_json(silent=True) or {}
+        return jsonify({"geraete": push.abmelden(d.get("endpoint", ""))})
+
+    @app.route("/casa/api/push/test", methods=["POST"])
+    def push_test():
+        return jsonify(push.senden({"titel": "Mail", "text": "Benachrichtigungen sind an.", "thread": "", "tag": "test"}, ttl=600))
 
     @app.route("/casa/api/gesehen", methods=["POST"])
     def gesehen():

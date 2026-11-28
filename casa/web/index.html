@@ -5,7 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mail</title>
 <link rel="icon" href="https://casapicante.duckdns.org/favicon/mail.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="https://casapicante.duckdns.org/favicon/mail-180.png">
+<link rel="apple-touch-icon" href="/icons/mail-180.png">
+<!-- installierbar (Vollbild); credentials, weil die Seite hinter dem NPM-Login liegt -->
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<meta name="theme-color" content="#fbf7ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1915" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mail">
 <link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=3">
 <script src="https://casapicante.duckdns.org/casa.js?v=3" defer></script>
 <style>
@@ -264,13 +272,26 @@
 
   /* Schmal (Handy): eine Spalte, Reiter unten */
   .nur-schmal { display: none; }
+  .kopf-ic { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--linie); border-radius: 999px; background: none; color: inherit; font-size: 16px; padding: 0; flex: none; cursor: pointer; }
+  .kopf-ic[hidden] { display: none; }
+  .kopf-ic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .kopf-ic.aktiv, .kopf-ic[aria-pressed="true"] { border-color: var(--akzent); color: var(--akzent); }
+  #glocke[aria-pressed="true"] svg path:first-child { fill: currentColor; fill-opacity: .25; }
+  #kat-chips { display: none; }
+  #kat-chips .n.neu { background: #1e7e34; color: #fff; opacity: 1; border-radius: 999px; padding: 0 6px; font-size: 11px; }
   @media (max-width: 760px) {
     :root { --unten: calc(56px + env(safe-area-inset-bottom)); }
     /* Suche nur auf Abruf (Lupe oben), Neue Mail ebenfalls oben → eine Zeile mehr für Mails */
     .nur-schmal { display: inline-grid; }
-    .kopf-ic { place-items: center; width: 38px; height: 38px; border: 1px solid var(--linie); border-radius: 999px; background: none; color: inherit; font-size: 17px; padding: 0; }
-    .kopf-ic svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-    .kopf-ic.aktiv { border-color: var(--akzent); color: var(--akzent); }
+    /* Kategorien als Chips in der Filterzeile statt eigener Tab-Leiste; Gruppen-Titel weg */
+    #kategorien { display: none !important; }
+    #kat-chips { display: flex; }
+    #filter .gtitel { display: none; }
+    /* „Senden aus“ als Punkt am Titel (Titel-Tooltip erklärt ihn) */
+    .nurlesen { font-size: 0; width: 8px; height: 8px; padding: 0; border: 0; border-radius: 50%; background: var(--leise); }
+    /* Filterzeile fährt beim Runterscrollen weg, beim Hochscrollen wieder rein */
+    #filter { transition: margin-top .2s ease; }
+    body.leisten-weg #filter { margin-top: calc(-1 * var(--filter-h, 48px)); }
     body:not(.suche-offen) #liste > .kopf { display: none; }
     #liste > .kopf #neu { display: none; }
     #app { display: block; position: relative; padding: 0 0 var(--unten); }
@@ -300,6 +321,7 @@
   <span class="casa-titel">Mail</span>
   <span class="nurlesen" id="nurlesen" hidden title="Senden ist noch gesperrt">Senden aus</span>
   <button class="knopf nur-schmal-mittel" id="ki-auf" type="button" aria-controls="ki">✦ Assistent</button>
+  <button class="kopf-ic" id="glocke" type="button" hidden aria-pressed="false" title="Benachrichtigungen für wichtige neue Mails"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg></button>
   <button class="kopf-ic nur-schmal" id="such-auf" type="button" aria-label="Suchen" aria-expanded="false" aria-controls="suche"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
   <button class="kopf-ic nur-schmal" id="neu-kopf" type="button" aria-label="Neue Mail">✎</button>
   <button class="casa-thema" type="button"></button>
@@ -307,6 +329,7 @@
 
 <nav id="filter" class="block" aria-label="Filter">
   <div class="gruppe"><span class="gtitel">Ansicht</span><div class="chips" id="suchen" role="toolbar" aria-label="Gespeicherte Suchen"></div></div>
+  <div class="gruppe" id="kat-gruppe"><div class="chips" id="kat-chips" role="toolbar" aria-label="Kategorien"></div></div>
   <div class="gruppe"><span class="gtitel">✦ Themen</span><div class="chips" id="themen" role="toolbar" aria-label="Aktuelle Themen (vom Assistenten)"></div>
     <button class="chip" type="button" id="themen-neu" title="Themen neu erzeugen (lokales Modell)" aria-label="Themen neu erzeugen">↻</button></div>
 </nav>
@@ -515,6 +538,8 @@ async function ladeMeta() {
         title: k.hilfe + (z ? `\nNeueste: ${voll(z.from)} – ${z.subject} (${wann(z.date)})` : '') },
         el('span', { class: 'kat-kopf' }, k.name, k.neu ? el('span', { class: 'neu-n' }, `${k.neu} neu`) : null),
         z ? el('span', { class: 'neueste' }, `${name(z.from) || adresse(z.from)} — ${z.subject}`) : null); }));
+    $('#kat-chips').replaceChildren(...m.kategorien.map(k => el('button', { class: 'chip', type: 'button', 'data-query': k.query, 'data-tag': k.tag, 'aria-pressed': k.query === zustand.query, title: k.hilfe, onclick: () => suche(k.query) },
+      k.name, k.neu ? el('span', { class: 'n neu' }, k.neu) : null)));
     zeigeThemen(m.themen);
     if (!m.themen?.erzeugt) themenNeu(true);   // sonst erneuert der Morgenlauf (06:00) die Themen
     for (const s of ['#kat-wahl', '#auswahl-kat']) $(s).replaceChildren(el('option', { value: '' }, 'Kategorie …'), ...m.kategorien.map(k => el('option', { value: k.tag }, k.name)));
@@ -528,7 +553,7 @@ async function ladeMeta() {
   } catch (e) { console.warn('meta', e); }
 }
 function markiereSuche() {
-  for (const c of document.querySelectorAll('#suchen .chip[data-query], #kategorien .kat, #themen .chip, #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
+  for (const c of document.querySelectorAll('#suchen .chip[data-query], #kategorien .kat, #kat-chips .chip, #themen .chip, #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
   // Handy: Lupe hervorheben, wenn eine eigene Suche aktiv ist (kein Filter-Chip/Tab passt)
   $('#such-auf').classList.toggle('aktiv', !!zustand.query && !document.querySelector('[data-query][aria-pressed="true"]'));
 }
@@ -553,6 +578,7 @@ function katGesehen(q) {
   const k = (zustand.meta?.kategorien || []).find(k => k.query === q); if (!k) return;
   const tab = document.querySelector(`#kategorien .kat[data-tag="${CSS.escape(k.tag)}"]`);
   tab?.classList.remove('hat-neue'); tab?.querySelector('.neu-n')?.remove(); tab?.querySelector('.neueste')?.remove();
+  document.querySelector(`#kat-chips .chip[data-tag="${CSS.escape(k.tag)}"] .neu`)?.remove();
   k.neu = 0; post('/casa/api/gesehen', { tag: k.tag }).catch(e => console.warn('gesehen', e));
 }
 async function suche(q, still = false) {
@@ -990,6 +1016,61 @@ function leer() {
 }
 $('#neu').addEventListener('click', () => schreiben(null));
 $('#neu-kopf').addEventListener('click', () => schreiben(null));
+/* Handy: Filterzeile beim Runterscrollen ausblenden, beim Hochscrollen zeigen */
+{ let letzte = 0;
+  $('#liste-scroll').addEventListener('scroll', e => {
+    if (!schmal.matches) return;
+    const y = e.target.scrollTop, d = y - letzte; letzte = y;
+    if (y < 40) document.body.classList.remove('leisten-weg');
+    else if (d > 6 && !document.body.classList.contains('leisten-weg')) {
+      document.documentElement.style.setProperty('--filter-h', $('#filter').offsetHeight + 'px');
+      document.body.classList.add('leisten-weg');
+    } else if (d < -6) document.body.classList.remove('leisten-weg');
+  }, { passive: true });
+}
+
+/* Installierbar + Benachrichtigungen (Service Worker /sw.js, Web Push) */
+const b64 = s => Uint8Array.from(atob((s + '==='.slice((s.length + 3) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function glockeStand() {
+  const reg = await navigator.serviceWorker.ready, abo = await reg.pushManager.getSubscription();
+  const an = !!abo && Notification.permission === 'granted';
+  $('#glocke').setAttribute('aria-pressed', an);
+  $('#glocke').title = an ? 'Benachrichtigungen an – tippen zum Ausschalten' : 'Benachrichtigungen für wichtige neue Mails einschalten';
+  return abo;
+}
+async function glocke() {
+  const reg = await navigator.serviceWorker.ready;
+  const abo = await reg.pushManager.getSubscription();
+  try {
+    if (abo && Notification.permission === 'granted') {
+      if (!confirm('Benachrichtigungen auf diesem Gerät ausschalten?')) return;
+      await post('/casa/api/push/abmelden', { endpoint: abo.endpoint }); await abo.unsubscribe();
+      toast('Benachrichtigungen aus');
+    } else {
+      if (await Notification.requestPermission() !== 'granted') { toast('Benachrichtigungen sind im Browser blockiert'); return; }
+      const { schluessel } = await api('/casa/api/push/schluessel');
+      const neu = abo || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(schluessel) });
+      await post('/casa/api/push/abo', { abo: neu.toJSON() });
+      const r = await post('/casa/api/push/test', {});
+      toast(r.ok ? 'Benachrichtigungen an' : 'Angemeldet, aber der Test kam nicht durch');
+    }
+  } catch (e) { toast('Benachrichtigungen: ' + e.message); }
+  glockeStand();
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').then(() => {
+    if ('PushManager' in window && 'Notification' in window) { $('#glocke').hidden = false; glockeStand(); }
+  }).catch(e => console.warn('sw', e));
+  // Tippen auf eine Benachrichtigung bei offener App → Thread öffnen
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.typ === 'oeffne') linkOeffnen(new URL(e.data.url)); });
+}
+$('#glocke').addEventListener('click', glocke);
+function linkOeffnen(u) {
+  const tid = u.searchParams.get('thread'); if (!tid || !/^[0-9a-f]{1,32}$/.test(tid)) return;
+  history.replaceState(history.state, '', '/');
+  oeffne(tid);
+}
+
 /* Handy: Suchzeile nur auf Abruf (Lupe), schließt beim Verlassen des Feldes und mit Esc */
 function sucheAuf(auf) {
   document.body.classList.toggle('suche-offen', auf); $('#such-auf').setAttribute('aria-expanded', auf);
@@ -1196,7 +1277,7 @@ addEventListener('keydown', e => {
 setModus('uebersicht');
 history.replaceState({ ansicht: 'liste' }, '');
 // Start: erste gespeicherte Suche („Wichtig“, aus /casa/api/meta)
-ladeMeta().then(() => suche(zustand.meta?.suchen?.[0]?.query || 'tag:inbox'));
+ladeMeta().then(() => suche(zustand.meta?.suchen?.[0]?.query || 'tag:inbox')).then(() => linkOeffnen(new URL(location.href)));
 </script>
 </body>
 </html>
