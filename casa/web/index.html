@@ -275,7 +275,8 @@
   .kopf-ic { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--linie); border-radius: 999px; background: none; color: inherit; font-size: 16px; padding: 0; flex: none; cursor: pointer; }
   .kopf-ic[hidden] { display: none; }
   /* Desktop: Filterleiste (Ansicht, Themen) hinter der Lupe oben (Joe 28.11.) */
-  @media (min-width: 761px) { body:not(.filter-offen) #filter { display: none; } }
+  /* … ebenso das Suchfeld über der Liste; Neue Mail steht dafür oben (✎) */
+  @media (min-width: 761px) { body:not(.filter-offen) #filter, body:not(.filter-offen) #liste > .kopf { display: none; } #liste > .kopf #neu { display: none; } }
   .kopf-ic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .kopf-ic.aktiv, .kopf-ic[aria-pressed="true"] { border-color: var(--akzent); color: var(--akzent); }
   #glocke[aria-pressed="true"] svg path:first-child { fill: currentColor; fill-opacity: .25; }
@@ -333,7 +334,7 @@
   <button class="knopf nur-schmal-mittel" id="ki-auf" type="button" aria-controls="ki">✦ Assistent</button>
   <button class="kopf-ic" id="glocke" type="button" hidden aria-pressed="false" title="Benachrichtigungen für wichtige neue Mails"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg></button>
   <button class="kopf-ic" id="such-auf" type="button" aria-label="Suchen und Filter" title="Suchen und Filter" aria-expanded="false" aria-controls="suche"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
-  <button class="kopf-ic nur-schmal" id="neu-kopf" type="button" aria-label="Neue Mail">✎</button>
+  <button class="kopf-ic" id="neu-kopf" type="button" aria-label="Neue Mail" title="Neue Mail">✎</button>
   <button class="casa-thema" type="button"></button>
 </header>
 
@@ -1330,7 +1331,7 @@ addEventListener('keydown', e => {
   else if (e.key === '-') { aktion(ziel, 'unwichtig'); }
   else if (e.key === 'U') { aktion(ziel, 'ungelesen'); }
   else if (e.key === 'Escape') { if (zustand.auswahl.size) auswahlLeeren(); else if (!schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); }
-  else if (e.key === '/') { e.preventDefault(); if (vollLesen()) setModus('uebersicht'); $('#suche').focus(); $('#suche').select(); }
+  else if (e.key === '/') { e.preventDefault(); if (vollLesen()) setModus('uebersicht'); if (schmal.matches) sucheAuf(true); else { filterAuf(true); $('#suche').focus(); $('#suche').select(); } }
   else if (e.key === 'r' && zustand.thread && !$('#antwort').hidden) { e.preventDefault(); $('#antwort-text').focus(); }
   else if (e.key === 's') { e.preventDefault(); sortieren(); }
   else if (e.key === 'a') { e.preventDefault(); kiOeffnen(); $('#ki-text').focus(); }
