@@ -52,6 +52,15 @@
   .chip { flex: none; border: 1px solid var(--linie); background: var(--karte); border-radius: 999px; padding: 4px 10px; font-size: 13px; white-space: nowrap; }
   .chip[aria-pressed="true"] { background: var(--akzent); border-color: var(--akzent); color: var(--akzent-text); }
   .chip .n { opacity: .75; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  /* Kategorie-Chip mit Badge: neueste Mail (Absender · Zeit), Betreff im Tooltip */
+  #kategorien { display: flex; flex: none; margin: 0 14px 10px; padding: 0; overflow: hidden; overflow-x: auto; scrollbar-width: none; }
+  #kategorien .kat { flex: 1 1 0; min-width: 130px; display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 56px; padding: 6px 16px; border: 0; background: none; border-radius: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+  #kategorien .kat:hover { background: var(--rand); }
+  #kategorien .kat[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--akzent); color: var(--akzent); }
+  #kategorien .kopf { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; }
+  #kategorien .kat.hat-neue .kopf { font-weight: 600; }
+  #kategorien .neu-n { background: #1e7e34; color: #fff; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; line-height: 19px; }
+  #kategorien .neueste { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--leise); font-size: 12.5px; }
   .tags { flex: none; margin: -6px 14px 14px; padding: 8px 12px; display: none; flex-wrap: wrap; gap: 6px; max-height: 30vh; overflow: auto; }
   .tags.offen { display: flex; }
   #kategorien { border-bottom: 0; }
@@ -79,11 +88,13 @@
   /* nur in der breiten Übersicht; in der schmalen Lese-Liste lägen sie über dem Klickziel */
   @media (hover: hover) and (min-width: 761px) {
     .zeile:hover .aktionen, .zeile:focus-within .aktionen { display: flex; }
-    /* Lese-Modus: schmale Liste → kleine Symbol-Knöpfe oben rechts (über Datum/Pillen, nicht über dem Betreff) */
-    body[data-modus="lesen"] .zeile .aktionen { top: 4px; transform: none; padding: 2px; gap: 2px; }
-    body[data-modus="lesen"] .aktionen button { padding: 1px 6px; font-size: 13px; line-height: 1.3; }
-    body[data-modus="lesen"] .aktionen button .txt { display: none; }
-    body[data-modus="lesen"] .aktionen button::before { content: attr(data-ic); }
+  }
+  /* schmale Liste (z. B. Assistent offen): kleine Symbol-Knöpfe oben rechts, Absender und Betreff bleiben klickbar */
+  @container (max-width: 580px) {
+    .zeile .aktionen { top: 4px; transform: none; padding: 2px; gap: 2px; }
+    .aktionen button { padding: 1px 6px; font-size: 13px; line-height: 1.3; }
+    .aktionen button .txt { display: none; }
+    .aktionen button::before { content: attr(data-ic); }
   }
   .aktionen button { border: 1px solid var(--linie); background: var(--karte); border-radius: 8px; padding: 2px 7px; font-size: 12px; white-space: nowrap; }
   .aktionen button:hover { border-color: var(--akzent); color: var(--akzent); }
@@ -234,6 +245,16 @@
   }
   @media (min-width: 1181px) { .nur-schmal-mittel { display: none !important; } }
 
+  /* Lesen (Joe 28.11.): Übersicht ganz aus, Thread mittig; Klick auf den freien Hintergrund → Übersicht */
+  @media (min-width: 761px) {
+    body[data-modus="lesen"] #liste { display: none; }
+    body[data-modus="lesen"] #app { grid-template-columns: minmax(0, 1fr) var(--spalte-r); cursor: zoom-out; }
+    body[data-modus="lesen"] #app > * { cursor: auto; }
+    body[data-modus="lesen"] #mail { width: min(100%, 980px); justify-self: center; }
+  }
+  @media (min-width: 761px) and (max-width: 1180px) { body[data-modus="lesen"] #app { grid-template-columns: minmax(0, 1fr); } }
+  @media (min-width: 1181px) { body.ki-ein[data-modus="lesen"] #app { grid-template-columns: minmax(0, 1fr) var(--ki-schiene); } }
+
   /* Schmal (Handy): eine Spalte, Reiter unten */
   @media (max-width: 760px) {
     :root { --unten: calc(56px + env(safe-area-inset-bottom)); }
@@ -269,7 +290,6 @@
 
 <nav id="filter" class="block" aria-label="Filter">
   <div class="gruppe"><span class="gtitel">Ansicht</span><div class="chips" id="suchen" role="toolbar" aria-label="Gespeicherte Suchen"></div></div>
-  <div class="gruppe"><button class="chip" type="button" id="kat-auf" aria-expanded="false" aria-controls="kategorien">Kategorien ▾</button></div>
   <div class="gruppe"><span class="gtitel">✦ Themen</span><div class="chips" id="themen" role="toolbar" aria-label="Aktuelle Themen (vom Assistenten)"></div>
     <button class="chip" type="button" id="themen-neu" title="Themen neu erzeugen (lokales Modell)" aria-label="Themen neu erzeugen">↻</button></div>
 </nav>
@@ -284,7 +304,7 @@
   <select id="auswahl-kat" aria-label="Kategorie für die Auswahl"><option value="">Kategorie …</option></select>
   <span class="rechts"><button class="knopf" type="button" id="auswahl-alle">Alle sichtbaren</button><button class="knopf" type="button" id="auswahl-weg" title="Esc">✕</button></span>
 </nav>
-<div class="tags block" id="kategorien" role="toolbar" aria-label="Kategorien im Posteingang"></div>
+<nav class="block" id="kategorien" aria-label="Kategorien im Posteingang"></nav>
 <div class="tags block" id="tags" aria-label="Tags"></div>
 
 <main id="app">
@@ -415,6 +435,9 @@ for (const b of document.querySelectorAll('[data-ansicht]')) if (b.tagName === '
 function kiSchublade(auf) { document.body.classList.toggle('ki-offen', auf); if (auf) setTimeout(() => $('#ki-text').focus(), 50); }
 $('#ki-auf').addEventListener('click', () => kiSchublade(!document.body.classList.contains('ki-offen')));
 $('#ki-zu').addEventListener('click', () => kiSchublade(false));
+const vollLesen = () => !schmal.matches && document.body.dataset.modus === 'lesen';   // Liste ausgeblendet
+// Lesen: Klick auf den freien Hintergrund neben dem Thread → zurück zur Übersicht
+$('#app').addEventListener('click', e => { if (e.target === e.currentTarget && !schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); });
 
 /* ---------- Modi (ab 761 px): Übersicht ↔ Lesen; Assistent einklappbar (ab 1181 px) ---------- */
 const breit = matchMedia('(min-width: 1181px)');
@@ -469,8 +492,12 @@ async function ladeMeta() {
     for (const s of m.suchen) box.append(el('button', { class: 'chip', type: 'button', 'data-query': s.query, 'aria-pressed': s.query === zustand.query, onclick: () => suche(s.query) },
       s.name, s.anzahl ? el('span', { class: 'n' }, s.anzahl) : null));
     $('#ki-modell').textContent = 'lokal · ' + (m.modell || '').replace(/-dense$/, '');
-    $('#kategorien').replaceChildren(...m.kategorien.map(k => el('button', { class: 'chip', type: 'button', 'data-query': k.query, title: k.hilfe, 'aria-pressed': k.query === zustand.query, onclick: () => suche(k.query) },
-      k.name, k.anzahl ? el('span', { class: 'n' }, k.anzahl) : null)));
+    // Tab-Leiste wie Gmail: „N neu“ + neueste Mail nur, wenn seit dem letzten Öffnen etwas kam
+    $('#kategorien').replaceChildren(...m.kategorien.map(k => { const z = k.neu ? k.neueste : null;
+      return el('button', { class: 'kat' + (k.neu ? ' hat-neue' : ''), 'data-tag': k.tag, type: 'button', 'data-query': k.query, 'aria-pressed': k.query === zustand.query, onclick: () => suche(k.query),
+        title: k.hilfe + (z ? `\nNeueste: ${voll(z.from)} – ${z.subject} (${wann(z.date)})` : '') },
+        el('span', { class: 'kopf' }, k.name, k.neu ? el('span', { class: 'neu-n' }, `${k.neu} neu`) : null),
+        z ? el('span', { class: 'neueste' }, `${name(z.from) || adresse(z.from)} — ${z.subject}`) : null); }));
     zeigeThemen(m.themen);
     if (!m.themen?.erzeugt) themenNeu(true);   // sonst erneuert der Morgenlauf (06:00) die Themen
     for (const s of ['#kat-wahl', '#auswahl-kat']) $(s).replaceChildren(el('option', { value: '' }, 'Kategorie …'), ...m.kategorien.map(k => el('option', { value: k.tag }, k.name)));
@@ -484,12 +511,9 @@ async function ladeMeta() {
   } catch (e) { console.warn('meta', e); }
 }
 function markiereSuche() {
-  for (const c of document.querySelectorAll('#suchen .chip[data-query], #kategorien .chip, #themen .chip, #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
+  for (const c of document.querySelectorAll('#suchen .chip[data-query], #kategorien .kat, #themen .chip, #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
   const k = (zustand.meta?.kategorien || []).find(k => k.query === zustand.query);
-  $('#kat-auf').textContent = (k ? k.name : 'Kategorien') + ' ▾';
-  $('#kat-auf').setAttribute('aria-pressed', !!k);
 }
-$('#kat-auf').addEventListener('click', e => { const o = $('#kategorien').classList.toggle('offen'); e.currentTarget.setAttribute('aria-expanded', o); });
 /* Themen: vom lokalen Modell aus dem Posteingang gebildet, zwischengespeichert */
 function zeigeThemen(t) {
   const box = $('#themen'), liste = t?.themen || [];
@@ -506,12 +530,19 @@ async function themenNeu(auto = false) {
 }
 $('#themen-neu').addEventListener('click', () => themenNeu(false));
 
+// Kategorie geöffnet → „N neu“ verschwindet (Zeitpunkt liegt auf dem Server, gilt für alle Geräte)
+function katGesehen(q) {
+  const k = (zustand.meta?.kategorien || []).find(k => k.query === q); if (!k) return;
+  const tab = document.querySelector(`#kategorien .kat[data-tag="${CSS.escape(k.tag)}"]`);
+  tab?.classList.remove('hat-neue'); tab?.querySelector('.neu-n')?.remove(); tab?.querySelector('.neueste')?.remove();
+  k.neu = 0; post('/casa/api/gesehen', { tag: k.tag }).catch(e => console.warn('gesehen', e));
+}
 async function suche(q, still = false) {
   // still: neu laden, Scroll-Position und Anzahl gezeigter Zeilen behalten (nach Rückgängig)
   const scroll = $('#liste-scroll').scrollTop, vorher = zustand.gezeigt;
   if (q !== zustand.query) auswahlLeeren();
-  zustand.query = q; $('#suche').value = q; markiereSuche();
-  $('#kategorien').classList.remove('offen');
+  if (!still && q !== zustand.query && vollLesen()) setModus('uebersicht', true);   // neue Liste → Übersicht zeigen
+  zustand.query = q; $('#suche').value = q; markiereSuche(); katGesehen(q);
   const ul = $('#threads');
   if (!still) ul.replaceChildren(el('li', { class: 'leer' }, 'Lade …'));
   try {
@@ -1130,7 +1161,7 @@ addEventListener('keydown', e => {
   else if (e.key === '-') { aktion(ziel, 'unwichtig'); }
   else if (e.key === 'U') { aktion(ziel, 'ungelesen'); }
   else if (e.key === 'Escape') { if (zustand.auswahl.size) auswahlLeeren(); else if (!schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); }
-  else if (e.key === '/') { e.preventDefault(); $('#suche').focus(); $('#suche').select(); }
+  else if (e.key === '/') { e.preventDefault(); if (vollLesen()) setModus('uebersicht'); $('#suche').focus(); $('#suche').select(); }
   else if (e.key === 'r' && zustand.thread && !$('#antwort').hidden) { e.preventDefault(); $('#antwort-text').focus(); }
   else if (e.key === 's') { e.preventDefault(); sortieren(); }
   else if (e.key === 'a') { e.preventDefault(); kiOeffnen(); $('#ki-text').focus(); }

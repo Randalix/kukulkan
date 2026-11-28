@@ -75,6 +75,11 @@ for _ in range(40):
     try: urlopen(basis + 'casa/api/meta', timeout=1); break
     except Exception: time.sleep(0.25)
 
+def such(p, q):
+    # wie Joe: aus dem Thread (Übersicht ausgeblendet) erst „/“ → Übersicht mit Suchfeld
+    if not p.locator('#suche').is_visible(): p.keyboard.press('/'); time.sleep(0.4)
+    p.fill('#suche', q); p.press('#suche', 'Enter'); time.sleep(0.5)
+
 fehler = []
 def ok(b, was):
     print(('  ok   ' if b else '  FAIL ') + was)
@@ -164,11 +169,25 @@ try:
         ok(p.locator('#mail-titel').inner_text() != 'Keine Mail gewählt', 'Unterhaltung geöffnet')
         ok(p.locator('.thr[aria-current="true"]').count() == 1, 'gewählte Zeile markiert')
         ok(p.evaluate('document.body.dataset.modus') == 'lesen' and p.locator('#mail').is_visible() and p.locator('#ki-text').is_visible(), 'Lese-Modus: Mail und Assistent offen')
-        ok(p.locator('#liste').bounding_box()['width'] < 420, 'Lese-Modus: Liste schmal')
+        mb = p.locator('#mail').bounding_box(); ab = p.locator('#app').bounding_box(); kb = p.locator('#ki').bounding_box()
+        ok(not p.locator('#liste').is_visible(), 'Lese-Modus: Übersicht ganz ausgeblendet')
+        frei = kb['x'] - ab['x']; mitte = mb['x'] + mb['width'] / 2 - ab['x']
+        ok(mb['width'] <= 990 and abs(mitte - frei / 2) < 20, f'Lese-Modus: Thread mittig ({mb["x"]:.0f}+{mb["width"]:.0f}, frei {frei:.0f})')
         ok('✉' in p.locator('#ki-kontext').inner_text(), 'Assistent kennt den Kontext')
         if bilder: p.screenshot(path=str(bilder / 'breit-mail.png'))
+        time.sleep(0.6); p.mouse.click(ab['x'] + 6, mb['y'] + 200); time.sleep(0.6)   # erst nach dem View-Transition
+        ok(p.evaluate('document.body.dataset.modus') == 'uebersicht' and p.locator('#liste').is_visible(), 'Klick auf den Hintergrund: zurück zur Übersicht')
+        p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] .inhalt > *'); time.sleep(0.4)
+        p.mouse.click(mb['x'] + 200, mb['y'] + 120); time.sleep(0.4)
+        ok(p.evaluate('document.body.dataset.modus') == 'lesen', 'Klick in den Thread bleibt im Thread')
+        p.keyboard.press('/'); time.sleep(0.5)
+        ok(p.evaluate('document.body.dataset.modus') == 'uebersicht' and p.evaluate('document.activeElement.id') == 'suche', '„/“ aus dem Thread: Übersicht + Suchfeld')
+        p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] .inhalt > *'); time.sleep(0.4)
+        p.locator('#kategorien .kat').first.click(); time.sleep(0.6)
+        ok(p.evaluate('document.body.dataset.modus') == 'uebersicht', 'Kategorie-Tab aus dem Thread: Übersicht')
+        p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] .inhalt > *')
         # HTML-Mail: Sandbox-Iframe ohne Skripte
-        p.fill('#suche', 'subject:"test mail eml parser"'); p.press('#suche', 'Enter'); time.sleep(0.6)
+        such(p, 'subject:"test mail eml parser"'); time.sleep(0.6)
         html_thr = p.locator('.thr')
         ok(html_thr.count() >= 1, 'Suche findet HTML-Testmail')
         if html_thr.count():
@@ -189,20 +208,39 @@ try:
                 ok(20 < h < 200, f'kurze HTML-Mail: Rahmen schrumpft auf den Inhalt ({h:.0f}px)')
                 if bilder: p.screenshot(path=str(bilder / 'breit-html.png'))
         # Suche
-        p.fill('#suche', 'tag:inbox'); p.press('#suche', 'Enter'); p.wait_for_selector('.thr')
+        such(p, 'tag:inbox'); p.wait_for_selector('.thr'); p.evaluate('document.activeElement.blur()')
         p.keyboard.press('j'); time.sleep(0.4)
         ok(p.locator('.thr[aria-current="true"]').count() == 1, 'Taste j öffnet eine Unterhaltung')
+        if not p.locator('#ki-text').is_visible(): p.keyboard.press('Enter'); p.wait_for_selector('.msg[open]'); time.sleep(0.4)   # Suche führt in die Übersicht
         # Assistent: Chat (gestreamt, mit Kontext der geöffneten Unterhaltung)
         p.fill('#ki-text', 'Hallo'); p.press('#ki-text', 'Enter')
         p.wait_for_function("() => [...document.querySelectorAll('.blase.ki')].pop()?.textContent.includes('Kontext')")
         ok(p.locator('.blase.ich').last.inner_text() == 'Hallo', 'Assistent: Frage erscheint')
         ok(p.locator('.blase.ki').last.inner_text() == 'Fake-Antwort (Kontext: ja)', 'Chat streamt Antwort mit Mail-Kontext')
-        ok(p.locator('#kategorien .chip').count() == 9 and p.locator('#kategorien .chip:has-text("Unwichtig")').count() == 1, 'Kategorien-Chips in der Filterleiste (inkl. Unwichtig)')
+        ok(p.locator('#kategorien .kat').count() == 9 and p.locator('#kategorien .kat:has-text("Unwichtig")').count() == 1, 'Kategorien als Tab-Leiste (inkl. Unwichtig)')
+        ok(p.locator('#kategorien .neu-n, #kategorien .neueste').count() == 0, 'Tabs: erster Aufruf zählt ab jetzt, kein Altbestand als neu')
+        # Gmail-Prinzip: „N neu“ + neueste Mail seit dem letzten Öffnen der Kategorie
+        gs = tmp / 'casa/gesehen.json'; g = json.loads(gs.read_text()); g['work'] = 1; gs.write_text(json.dumps(g))
+        nm('tag', '+work', '--', 'id:extern@test')
+        p.evaluate('ladeMeta()'); p.wait_for_selector('#kategorien .kat[data-tag="work"] .neu-n')
+        tab = p.locator('#kategorien .kat[data-tag="work"]')
+        ok(tab.locator('.neu-n').inner_text() == '1 neu' and 'Shop — Extern HTML' in tab.locator('.neueste').inner_text(), f'Tab mit Neuem: Badge + Absender — Betreff ({tab.inner_text()!r})')
+        ok(p.locator('#kategorien .kat[data-tag="shopping"] .neueste').count() == 0, 'Tab ohne Neues: nur der Name')
+        z = tab.locator('.neueste').evaluate('e => [e.scrollWidth, e.clientWidth, getComputedStyle(e).textOverflow]')
+        ok(z[2] == 'ellipsis', 'lange Zeile wird mit … gekürzt')
+        tab.click(); p.wait_for_selector('.thr'); time.sleep(0.5)
+        ok(tab.get_attribute('aria-pressed') == 'true' and tab.locator('.neu-n').count() == 0, 'Öffnen der Kategorie: Badge verschwindet, Tab aktiv')
+        ok(json.loads(gs.read_text())['work'] > 1, 'Zeitpunkt auf dem Server gespeichert')
+        p.evaluate('ladeMeta()'); time.sleep(0.5)
+        ok(tab.locator('.neu-n').count() == 0, 'nach Neuladen weiter leer')
+        if bilder: g = json.loads(gs.read_text()); g['work'] = 1; gs.write_text(json.dumps(g)); p.evaluate("suche('tag:inbox')"); p.evaluate('ladeMeta()'); time.sleep(0.6); p.screenshot(path=str(bilder / 'breit-kategorie-tabs.png'), clip={'x': 0, 'y': 0, 'width': 1440, 'height': 260})
+        nm('tag', '-work', '--', 'id:extern@test'); p.evaluate('ladeMeta()')
+        such(p, 'tag:inbox'); p.wait_for_selector('.thr')
         # Filterleiste oben über volle Breite, Spalten als freistehende Blöcke
         f = p.locator('#filter').bounding_box(); app = p.locator('#app').bounding_box(); li = p.locator('#liste').bounding_box()
         ok(f['width'] > 1440 - 40 and f['y'] + f['height'] <= li['y'], f'Filterleiste oben, volle Breite ({f["width"]:.0f}px)')
         ok(p.locator('#liste').evaluate('e => parseFloat(getComputedStyle(e).borderTopLeftRadius)') >= 12 and
-           p.locator('#mail').bounding_box()['x'] - (li['x'] + li['width']) >= 10, 'Spalten als abgerundete Blöcke mit Abstand')
+           p.locator('#vorschau').bounding_box()['x'] - (li['x'] + li['width']) >= 10, 'Spalten als abgerundete Blöcke mit Abstand')
         # Themen: automatisch erzeugt, ungültige/leere verworfen, Klick filtert
         p.wait_for_selector('#themen .chip')
         ok(p.locator('#themen .chip').count() == 1, f'Themen geprüft ({p.locator("#themen .chip").all_inner_texts()})')
@@ -212,7 +250,8 @@ try:
         p.click('#themen-neu'); p.wait_for_function("() => !document.querySelector('#themen-neu').hasAttribute('aria-busy')")
         ok(json.loads((tmp / 'casa/themen.json').read_text())['themen'][0]['name'] == 'Notmuch-Liste', 'Themen neu erzeugt und abgelegt')
         # Sortieren → Vorschläge (unbekannte Tags fallen raus) → Übernehmen
-        p.fill('#suche', 'tag:inbox'); p.press('#suche', 'Enter'); p.wait_for_selector('.thr')
+        such(p, 'tag:inbox'); p.wait_for_selector('.thr')
+        if not p.locator('#ki-sortieren').is_visible(): p.click('.ki-schiene'); time.sleep(0.4)   # Übersicht: Assistent eingeklappt
         p.click('#ki-sortieren'); p.wait_for_selector('#karte-sortieren')
         gesamt = p.locator('#karte-sortieren .vz').count()
         gewaehlt = p.locator('#karte-sortieren input[type=checkbox]:checked').count()
@@ -223,7 +262,11 @@ try:
         ok(n_nl == gewaehlt, f'Kategorie in notmuch gesetzt ({n_nl} Threads tag:newsletter)')
         ok(p.locator('.thr .pill:text-is("newsletter")').count() >= 1, 'Liste zeigt die neue Kategorie')
         # Kategorie per Auswahl in der Mitte ändern
-        p.locator('.thr').first.click(); p.wait_for_selector('.msg[open]')
+        z = p.locator('.zeile').first; z.hover(); time.sleep(0.2)
+        ak, bt = z.locator('.aktionen').bounding_box(), z.locator('.betreff').bounding_box()
+        ok(p.locator('#liste').bounding_box()['width'] < 580 and ak['width'] < 150 and ak['y'] + ak['height'] <= bt['y'] + 2, f'Schmale Liste: Symbol-Knöpfe oben rechts ({ak["width"]:.0f}px)')
+        if bilder: p.screenshot(path=str(bilder / 'breit-schmale-liste-knoepfe.png'))
+        p.locator('.thr .betreff').first.click(); p.wait_for_selector('.msg[open]')
         tid = p.locator('.thr[aria-current="true"]').get_attribute('data-thread')
         p.select_option('#kat-wahl', 'work'); p.wait_for_selector('.blase.sys:has-text("Arbeit einsortiert")')
         tags = nm('search', '--output=tags', f'thread:{tid}').split()
@@ -320,7 +363,7 @@ try:
         ok(p.locator(f'.zeile[data-thread="{tid}"]').count() == 0, 'Spam-Thread aus der Liste')
         if bilder: p.screenshot(path=str(bilder / 'breit-spam.png'))
         ok(p.locator('#suchen .chip[data-query^="tag:spam"]').count() == 1, 'Ansicht Spam in der Filterleiste')
-        p.fill('#suche', 'tag:spam'); p.press('#suche', 'Enter'); p.wait_for_selector(f'.zeile[data-thread="{tid}"]')
+        such(p, 'tag:spam'); p.wait_for_selector(f'.zeile[data-thread="{tid}"]')
         p.keyboard.press('Escape'); p.keyboard.press('Escape')   # Suchfeld verlassen, zurück zur Übersicht
         z = p.locator(f'.zeile[data-thread="{tid}"]'); z.hover()
         z.locator('.aktionen button[aria-label="Kein Spam"]').click(); p.wait_for_selector('#toast.offen')
@@ -344,20 +387,17 @@ try:
         ok(lb['width'] > 550 and vb['width'] >= 370 and vb['x'] > lb['x'] + lb['width'], f'Mittel: Liste {lb["width"]:.0f}px + Vorschau-Spalte {vb["width"]:.0f}px')
         ok(max(p.locator('.zeile').nth(i).bounding_box()['height'] for i in range(3)) <= 40, 'Mittel: Zeilen einzeilig')
         p.locator('.thr .wer').first.click(); p.wait_for_selector('.msg[open]')   # Hover-Leiste liegt rechts über dem Betreff
-        ok(p.locator('#mail').is_visible() and p.locator('#liste').bounding_box()['width'] < 420, 'Mittel: Lese-Modus Liste + Mail')
-        # Lese-Modus: Zeilen-Knöpfe als Symbole oben rechts, Betreff bleibt klickbar
-        z = p.locator('.zeile').nth(2); z.hover(); time.sleep(0.2)
-        ak, bt = z.locator('.aktionen').bounding_box(), z.locator('.betreff').bounding_box()
-        ok(z.locator('.aktionen').is_visible() and ak['width'] < 150 and ak['y'] + ak['height'] <= bt['y'] + 2, f'Lese-Modus: Symbol-Knöpfe oben rechts ({ak["width"]:.0f}px)')
-        stid = z.get_attribute('data-thread')
-        z.locator('.aktionen button[aria-label="Sortieren"]').click(); p.wait_for_selector('#toast.offen:has-text("sortiert")', timeout=5000)
-        ok('unwichtig' in nm('search', '--exclude=false', '--output=tags', f'thread:{stid}').split(), 'Lese-Modus: Sortieren an der Zeile')
+        ok(p.locator('#mail').is_visible() and not p.locator('#liste').is_visible(), 'Mittel: Lese-Modus nur der Thread')
+        mb = p.locator('#mail').bounding_box()
+        ok(abs(mb['x'] + mb['width'] / 2 - 512) < 20, f'Mittel: Thread mittig ({mb["x"]:.0f}+{mb["width"]:.0f})')
+        if bilder: p.screenshot(path=str(bilder / 'mittel-lesen.png'))
+        p.click('#unwichtig-knopf'); p.wait_for_selector('#toast.offen:has-text("sortiert")', timeout=5000)
         p.locator('#toast button:has-text("Rückgängig")').click(); time.sleep(0.5)
         ok(p.locator('#ki').evaluate('e => e.getBoundingClientRect().left < innerWidth'), 'Mittel: Sortieren öffnet den Assistenten als Schublade')
         p.click('#ki-zu'); time.sleep(0.3)
-        if bilder: z = p.locator('.zeile').nth(3); z.hover(); time.sleep(0.2); p.screenshot(path=str(bilder / 'mittel-lesen-knoepfe.png'))
-        p.locator('.thr .betreff').nth(3).click(); p.wait_for_selector('.msg[open]'); time.sleep(0.3)
-        ok(p.locator('.thr[aria-current="true"]').get_attribute('data-thread') == p.locator('.zeile').nth(3).get_attribute('data-thread'), 'Lese-Modus: Klick auf den Betreff öffnet, löst keine Aktion aus')
+        p.keyboard.press('Escape'); time.sleep(0.5)
+        ok(p.locator('#liste').is_visible(), 'Mittel: Esc zurück zur Übersicht')
+        p.locator('.thr .wer').first.click(); p.wait_for_selector('.msg[open]')
         if bilder: p.click('#ki-auf'); time.sleep(0.5); p.screenshot(path=str(bilder / 'mittel-schublade.png'))
 
         print('Handy (412×900)')

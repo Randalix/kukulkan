@@ -177,6 +177,22 @@ def gelernt() -> Dict[str, str]:
     return _lies("gelernt.json", {}).get("absender", {})
 
 
+def gesehen() -> Dict[str, int]:
+    """Kategorie-Tag → Zeitpunkt, zu dem Johannes sie zuletzt geöffnet hat (Tab-Leiste „N neu“)."""
+    roh = _lies("gesehen.json", {})
+    return {k: int(v) for k, v in roh.items() if isinstance(v, (int, float))}
+
+
+def gesehen_setzen(tags: List[str], ts: int = 0) -> Dict[str, int]:
+    kats = {k["tag"] for k in kategorien()}
+    g = gesehen()
+    for t in tags:
+        if t in kats:
+            g[t] = ts or int(time.time())
+    _schreib("gesehen.json", g)
+    return g
+
+
 def gelernt_speichern(absender: Dict[str, str]) -> None:
     kats = {k["tag"] for k in kategorien()}
     sauber = {a: k for a, k in sorted(absender.items())

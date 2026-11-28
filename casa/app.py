@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
+import notmuch2
 from flask import Response, abort, jsonify, request, send_from_directory, stream_with_context
 
 HIER = Path(__file__).resolve().parent
@@ -63,6 +64,18 @@ def create_app():
     app.view_functions["send_index"] = index
     app.view_functions["send_js"] = index
 
+    @app.route("/casa/api/gesehen", methods=["POST"])
+    def gesehen():
+        tag = (request.get_json(silent=True) or {}).get("tag", "")
+        return jsonify(regeln.gesehen_setzen([tag]))
+
+    def neueste_mail(db, q):
+        """Tab-Leiste (wie Gmail): neueste Mail seit dem letzten Öffnen der Kategorie (oder None)."""
+        for msg in db.messages(q, sort=notmuch2.Database.SORT.NEWEST_FIRST):
+            return {"from": msg.header("from") or "", "subject": msg.header("subject") or "",
+                    "date": msg.date, "thread": msg.threadid, "unread": "unread" in msg.tags}
+        return None
+
     @app.route("/casa/api/meta")
     def meta():
         db = kukulkan.get_db()
@@ -70,8 +83,16 @@ def create_app():
         suchen = [{"name": n, "query": q,
                    "anzahl": db.count_messages(f"({q}) and tag:unread")}
                   for n, q in [("Wichtig", regeln.wichtig_query())] + SUCHEN]
+        gesehen_ = regeln.gesehen()
+        nie = [k["tag"] for k in regeln.kategorien() if k["tag"] not in gesehen_]
+        if nie:     # erster Aufruf: ab jetzt zählen, nicht den ganzen Altbestand
+            gesehen_ = regeln.gesehen_setzen(nie)
+
+        def seit(k):  # neu = eingetroffen nach dem letzten Öffnen der Kategorie
+            return f"tag:{k['tag']} and tag:inbox and date:@{gesehen_[k['tag']] + 1}.."
         kats = [dict(k, wichtig=regeln.ist_wichtig(k), query=f"tag:{k['tag']} and tag:inbox",
-                     anzahl=db.count_messages(f"tag:{k['tag']} and tag:inbox and tag:unread"))
+                     anzahl=db.count_messages(f"tag:{k['tag']} and tag:inbox and tag:unread"),
+                     neu=db.count_messages(seit(k)), neueste=neueste_mail(db, seit(k)))
                 for k in regeln.kategorien()]
         tags = sorted(t for t in g["allTags"]
                       if t not in ("inbox", "unread", "sent", "new", "attachment",
