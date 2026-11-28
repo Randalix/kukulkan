@@ -184,6 +184,15 @@
   .schreiben input, .schreiben textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); }
   .schreiben textarea { flex: 1; min-height: 260px; resize: none; font: 15px/1.45 var(--sans); }
   .schreiben .hinweis { font-size: 12px; color: var(--leise); }
+  /* Kontakt-Vorschläge unter An/Cc */
+  .kfeld { position: relative; min-width: 0; }
+  .kvor { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none;
+    background: var(--karte); border: 1px solid var(--linie); border-radius: 10px; box-shadow: 0 8px 24px var(--schatten, rgba(0,0,0,.12)); max-height: 320px; overflow: auto; }
+  .kvor[hidden] { display: none; }
+  .kvor li { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; border-radius: 8px; cursor: pointer; color: var(--text); font-size: 14px; min-width: 0; }
+  .kvor li b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 55%; }
+  .kvor li small { color: var(--leise); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .kvor li[aria-selected="true"], .kvor li:hover { background: var(--tag); }
 
   /* Rechts: KI */
   .ki-kontext { flex: none; padding: 8px 12px; border-bottom: 1px solid var(--rand); font-size: 13px; color: var(--leise); display: flex; gap: 6px; align-items: center; min-height: 38px; }
@@ -1004,8 +1013,8 @@ function schreiben(basis) {
   $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
   const gesperrt = zustand.meta?.nurLesen !== false;
   $('#mail-scroll').replaceChildren(el('form', { class: 'schreiben', id: 'schreiben', onsubmit: e => e.preventDefault() },
-    el('label', {}, 'An', el('input', { name: 'to', type: 'text', value: basis ? antwortAn(basis) : '', autocomplete: 'off' })),
-    el('label', {}, 'Cc', el('input', { name: 'cc', type: 'text', autocomplete: 'off' })),
+    el('label', {}, 'An', kontaktFeld('to', basis ? antwortAn(basis) : '')),
+    el('label', {}, 'Cc', kontaktFeld('cc', '')),
     el('label', {}, 'Betreff', el('input', { name: 'subject', type: 'text', value: re })),
     (() => { const t = el('textarea', { name: 'body' }); t.value = zitat; return t; })(),
     el('div', { class: 'umschalter' },
@@ -1015,6 +1024,43 @@ function schreiben(basis) {
   if (!schmal.matches) setModus('lesen');
   ansicht('mail');
   $('#schreiben textarea').setSelectionRange(0, 0);
+}
+/* Kontakt-Vorschläge (An/Cc): letztes Stück nach dem Komma → /casa/api/kontakte */
+function kontaktFeld(feld, wert) {
+  const inp = el('input', { name: feld, type: 'text', value: wert, autocomplete: 'off', spellcheck: 'false',
+    role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': 'kvor-' + feld });
+  const ul = el('ul', { class: 'kvor', id: 'kvor-' + feld, role: 'listbox', hidden: true });
+  let liste = [], wahl = -1, uhr = null, nr = 0;
+  const stueck = () => { const v = inp.value.slice(0, inp.selectionStart ?? inp.value.length); return v.slice(v.lastIndexOf(',') + 1).trim(); };
+  const zu = () => { ul.hidden = true; inp.setAttribute('aria-expanded', 'false'); liste = []; wahl = -1; };
+  const markiere = i => { wahl = i; [...ul.children].forEach((li, j) => li.setAttribute('aria-selected', j === i)); ul.children[i]?.scrollIntoView({ block: 'nearest' }); };
+  function nimm(k) {
+    const pos = inp.selectionStart ?? inp.value.length, vor = inp.value.slice(0, pos), nach = inp.value.slice(pos);
+    const start = vor.lastIndexOf(',') + 1, rest = nach.includes(',') ? nach.slice(nach.indexOf(',')) : '';
+    const davor = vor.slice(0, start).replace(/\s*$/, start ? ' ' : '');
+    inp.value = davor + k.voll + (rest ? rest : ', ');
+    const c = (davor + k.voll + ', ').length; inp.setSelectionRange(c, c); zu(); inp.focus();
+  }
+  async function hole() {
+    const q = stueck(), meins = ++nr;
+    if (q.length < 2 || q.includes('@') && q.includes('>')) return zu();
+    let r; try { r = await api('/casa/api/kontakte?q=' + encodeURIComponent(q)); } catch { return; }
+    if (meins !== nr || document.activeElement !== inp) return;
+    liste = r || []; if (!liste.length) return zu();
+    ul.replaceChildren(...liste.map((k, i) => el('li', { role: 'option', 'aria-selected': 'false', title: k.voll,
+      onmousedown: e => { e.preventDefault(); nimm(k); }, onmousemove: () => wahl !== i && markiere(i) },
+      el('b', {}, k.name || k.adresse), k.name ? el('small', {}, k.adresse) : null)));
+    ul.hidden = false; inp.setAttribute('aria-expanded', 'true'); markiere(0);
+  }
+  inp.addEventListener('input', () => { clearTimeout(uhr); uhr = setTimeout(hole, 120); });
+  inp.addEventListener('blur', () => { clearTimeout(uhr); nr++; zu(); });
+  inp.addEventListener('keydown', e => {
+    if (ul.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); markiere((wahl + (e.key === 'ArrowDown' ? 1 : -1) + liste.length) % liste.length); }
+    else if ((e.key === 'Enter' || e.key === 'Tab') && liste[wahl]) { e.preventDefault(); nimm(liste[wahl]); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); zu(); }
+  });
+  return el('span', { class: 'kfeld' }, inp, ul);
 }
 /* Antwort-Blase: Entwurf je Unterhaltung (im Speicher), Strg+Enter sendet, Esc klappt zu */
 const entwuerfe = new Map();

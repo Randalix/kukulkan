@@ -64,7 +64,16 @@ env = dict(os.environ, NOTMUCH_CONFIG=str(conf), XDG_CONFIG_HOME=str(tmp / 'xdg'
     '<body><p class="k">Hallo</p><img src="https://bilder.example/logo.png" onerror="alert(1)">'
     '<script>alert(2)</script><form action="https://x.example"><input name="pw"></form>'
     '<iframe src="https://x.example"></iframe><a href="javascript:alert(3)">x</a></body></html>\n')
+# Kontakte: gesendet an Bertha (stark), empfangen von Berthold (schwach) und noreply (nie)
+from email.utils import formatdate
+for i, (von, an) in enumerate([('Joe <joe@example.org>', 'Bertha Beispiel <bertha@beispiel.example>'),
+                               ('Berthold Fremd <berthold@fremd.example>', 'joe@example.org'),
+                               ('Bernd Shop <noreply@bershop.example>', 'joe@example.org')]):
+    (mails / 'cur' / f'casa-kontakt{i}:2,S').write_text(f'From: {von}\nTo: {an}\nSubject: Kontakt {i}\nMessage-ID: <kontakt{i}@test>\n'
+                                                     f'Date: {formatdate(localtime=True)}\n\nHallo\n')
 subprocess.run(['notmuch', 'new', '--quiet'], env=env, check=True)
+subprocess.run(['notmuch', 'tag', '+sent', '--', 'id:kontakt0@test'], env=env, check=True)
+subprocess.run(['notmuch', 'tag', '-inbox', '--', 'subject:Kontakt'], env=env, check=True)   # Listen der übrigen Tests unverändert
 nm = lambda *a: subprocess.run(['notmuch', *a], env=env, check=True, capture_output=True, text=True).stdout
 
 s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()
@@ -368,6 +377,31 @@ try:
         ok(p.locator('#schreiben button[type="submit"]').is_disabled(), 'Senden im Nur-Lesen-Modus gesperrt')
         ok(p.locator('#schreiben input[name="subject"]').input_value().lower().startswith('re:'), 'Antwort mit Re:-Betreff')
         if bilder: p.screenshot(path=str(bilder / 'breit-antworten.png'))
+        # Kontakt-Vorschläge beim Verfassen
+        for _ in range(40):     # Liste baut im Hintergrund
+            kv = json.loads(urlopen(basis + 'casa/api/kontakte?q=ber').read())
+            if kv: break
+            time.sleep(0.25)
+        ok([k['adresse'] for k in kv][:2] == ['bertha@beispiel.example', 'berthold@fremd.example'] and all('noreply' not in k['adresse'] for k in kv),
+           f'Kontakte: Gesendet vor Empfangen, kein noreply ({[k["adresse"] for k in kv]})')
+        ok(json.loads(urlopen(basis + 'casa/api/kontakte?q=beispiel').read())[0]['voll'] == 'Bertha Beispiel <bertha@beispiel.example>', 'Treffer auch über die Adresse, voller Name')
+        ok(json.loads(urlopen(basis + 'casa/api/kontakte?q=rtha').read()) == [], 'nur Wortanfänge (nicht mitten im Wort)')
+        p.keyboard.press('Escape'); time.sleep(0.2)
+        p.click('#neu-kopf'); p.wait_for_selector('#schreiben input[name="to"]')
+        an = p.locator('#schreiben input[name="to"]')
+        an.click(); an.type('ber', delay=30); p.wait_for_selector('#kvor-to:not([hidden]) li', timeout=5000)
+        ok(p.locator('#kvor-to li').count() == 2 and p.locator('#kvor-to li').first.inner_text().startswith('Bertha Beispiel'), 'Vorschläge unter „An“')
+        if bilder: p.screenshot(path=str(bilder / 'breit-kontakte.png'))
+        p.keyboard.press('ArrowDown'); p.keyboard.press('Enter'); time.sleep(0.2)
+        ok(an.input_value() == 'Berthold Fremd <berthold@fremd.example>, ' and p.locator('#kvor-to').is_hidden(), f'↓ + Enter übernimmt, Komma für den nächsten ({an.input_value()!r})')
+        an.type('bertha', delay=30); p.wait_for_selector('#kvor-to:not([hidden]) li', timeout=5000)
+        p.locator('#kvor-to li').first.click(); time.sleep(0.2)
+        ok(an.input_value() == 'Berthold Fremd <berthold@fremd.example>, Bertha Beispiel <bertha@beispiel.example>, ', f'zweiter Empfänger per Klick ({an.input_value()!r})')
+        an.type('bert', delay=30); p.wait_for_selector('#kvor-to:not([hidden]) li', timeout=5000); p.keyboard.press('Escape'); time.sleep(0.2)
+        ok(p.locator('#kvor-to').is_hidden() and p.locator('#schreiben').is_visible(), 'Esc schließt nur die Vorschläge')
+        cc = p.locator('#schreiben input[name="cc"]'); cc.click(); cc.type('bertho', delay=30); p.wait_for_selector('#kvor-cc:not([hidden]) li', timeout=5000)
+        p.keyboard.press('Tab'); time.sleep(0.2)
+        ok(cc.input_value().startswith('Berthold Fremd <'), 'Cc: Tab übernimmt')
         ok(not p.jsfehler, f'keine JS-Fehler {p.jsfehler}')
 
         print('Aktionen (1440×900)')

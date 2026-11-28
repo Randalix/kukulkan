@@ -27,6 +27,7 @@ import kukulkan  # noqa: E402
 
 sys.path.insert(0, str(HIER))
 import kachel  # noqa: E402
+import kontakte  # noqa: E402
 import ki  # noqa: E402
 import push  # noqa: E402
 import regeln  # noqa: E402
@@ -230,6 +231,13 @@ def create_app():
     import threading, time as _time, uuid as _uuid
     schnappschuesse: dict = {}
     schnapp_lock = threading.Lock()
+
+    @app.route("/casa/api/kontakte")
+    def kontakt_vorschlaege():
+        """Vorschläge für An/Cc aus dem eigenen Postfach (casa/kontakte.py)."""
+        return jsonify(kontakte.vorschlaege(request.args.get("q", "")[:80]))
+
+    kontakte.liste()   # Liste im Hintergrund anlegen/auffrischen, falls nötig
 
     @app.route("/casa/api/html")
     def html_extern():
