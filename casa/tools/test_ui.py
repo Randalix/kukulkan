@@ -89,12 +89,14 @@ def casa_dateien(route):
     name = route.request.url.split('/')[-1].split('?')[0]
     route.fulfill(path=str(CASA_CSS / name))
 
-def neue_seite(b, w, h):
+def neue_seite(b, w, h, filter=True):
     p = b.new_page(viewport={'width': w, 'height': h}, device_scale_factor=2)
     p.route('https://casapicante.duckdns.org/casa.*', casa_dateien)
     p.jsfehler = []
     p.on('pageerror', lambda e: p.jsfehler.append(str(e)))
     p.goto(basis); p.wait_for_selector('.thr')
+    if filter and w > 760:   # Desktop: Filterleiste hinter der Lupe aufklappen
+        p.click('#such-auf'); p.wait_for_selector('#filter', state='visible')
     return p
 
 try:
@@ -102,7 +104,21 @@ try:
         b = pw.chromium.launch(executable_path='/usr/bin/chromium', args=['--no-sandbox'])
 
         print('Breit (1440×900)')
-        p = neue_seite(b, 1440, 900)
+        p = neue_seite(b, 1440, 900, filter=False)
+        ok(not p.locator('#filter').is_visible() and p.locator('#such-auf').is_visible(), 'Desktop: Filterleiste zu, Lupe oben sichtbar')
+        lh = p.locator('.zeile').first.bounding_box()['y']
+        if bilder: p.screenshot(path=str(bilder / 'breit-filter-zu.png'))
+        p.click('#such-auf'); p.wait_for_selector('#filter', state='visible')
+        ok(p.locator('#such-auf').get_attribute('aria-expanded') == 'true' and p.locator('#such-auf').get_attribute('aria-controls') == 'filter', 'Lupe klappt die Filterleiste auf')
+        ok(p.locator('.zeile').first.bounding_box()['y'] > lh + 30, f'zu: Liste beginnt höher ({lh:.0f}px)')
+        p.locator('#suchen .chip', has_text='Posteingang').click(); p.wait_for_selector('.thr'); time.sleep(0.3)
+        p.click('#such-auf'); time.sleep(0.2)
+        ok(not p.locator('#filter').is_visible() and 'aktiv' in p.locator('#such-auf').get_attribute('class'), 'zu + andere Ansicht gewählt: Lupe hervorgehoben')
+        p.reload(); p.wait_for_selector('.thr'); p.click('#such-auf'); p.wait_for_selector('#filter', state='visible')
+        p.reload(); p.wait_for_selector('.thr'); time.sleep(0.3)
+        ok(p.locator('#filter').is_visible(), 'Zustand „offen“ bleibt nach Neuladen')
+        p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.3)
+        ok('aktiv' not in p.locator('#such-auf').get_attribute('class'), 'Wichtig: Lupe normal')
         ok(p.evaluate('document.body.dataset.modus') == 'uebersicht' and not p.locator('#mail').is_visible(), 'Start im Übersicht-Modus (Mail-Spalte aus)')
         ok(p.locator('#ki-schiene').is_visible() and p.locator('#ki').bounding_box()['width'] < 70, 'Assistent in der Übersicht eingeklappt')
         lb, vb = p.locator('#liste').bounding_box(), p.locator('#vorschau').bounding_box()

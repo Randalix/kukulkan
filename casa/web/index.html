@@ -274,6 +274,8 @@
   .nur-schmal { display: none; }
   .kopf-ic { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--linie); border-radius: 999px; background: none; color: inherit; font-size: 16px; padding: 0; flex: none; cursor: pointer; }
   .kopf-ic[hidden] { display: none; }
+  /* Desktop: Filterleiste (Ansicht, Themen) hinter der Lupe oben (Joe 28.11.) */
+  @media (min-width: 761px) { body:not(.filter-offen) #filter { display: none; } }
   .kopf-ic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .kopf-ic.aktiv, .kopf-ic[aria-pressed="true"] { border-color: var(--akzent); color: var(--akzent); }
   #glocke[aria-pressed="true"] svg path:first-child { fill: currentColor; fill-opacity: .25; }
@@ -330,7 +332,7 @@
   <span class="nurlesen" id="nurlesen" hidden title="Senden ist noch gesperrt">Senden aus</span>
   <button class="knopf nur-schmal-mittel" id="ki-auf" type="button" aria-controls="ki">✦ Assistent</button>
   <button class="kopf-ic" id="glocke" type="button" hidden aria-pressed="false" title="Benachrichtigungen für wichtige neue Mails"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg></button>
-  <button class="kopf-ic nur-schmal" id="such-auf" type="button" aria-label="Suchen" aria-expanded="false" aria-controls="suche"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
+  <button class="kopf-ic" id="such-auf" type="button" aria-label="Suchen und Filter" title="Suchen und Filter" aria-expanded="false" aria-controls="suche"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
   <button class="kopf-ic nur-schmal" id="neu-kopf" type="button" aria-label="Neue Mail">✎</button>
   <button class="casa-thema" type="button"></button>
 </header>
@@ -565,7 +567,10 @@ async function ladeMeta() {
 function markiereSuche() {
   for (const c of document.querySelectorAll('#suchen .chip[data-query], #kategorien .kat, #kat-chips .chip, #themen .chip, #tags .chip')) c.setAttribute('aria-pressed', c.dataset.query === zustand.query);
   // Handy: Lupe hervorheben, wenn eine eigene Suche aktiv ist (kein Filter-Chip/Tab passt)
-  $('#such-auf').classList.toggle('aktiv', !!zustand.query && !document.querySelector('[data-query][aria-pressed="true"]'));
+  // Desktop: auch, wenn bei zugeklappter Filterleiste dort eine andere Ansicht als die erste gewählt ist
+  const imFilter = document.querySelector('#filter [data-query][aria-pressed="true"]');
+  $('#such-auf').classList.toggle('aktiv', !!zustand.query && (!document.querySelector('[data-query][aria-pressed="true"]') ||
+    (!schmal.matches && !!imFilter && imFilter !== document.querySelector('#suchen .chip[data-query]'))));
 }
 /* Themen: vom lokalen Modell aus dem Posteingang gebildet, zwischengespeichert */
 function zeigeThemen(t) {
@@ -1125,7 +1130,15 @@ function sucheAuf(auf) {
   document.body.classList.toggle('suche-offen', auf); $('#such-auf').setAttribute('aria-expanded', auf);
   if (auf) { if (document.body.dataset.ansicht !== 'liste') $('#reiter [data-ansicht="liste"]')?.click(); $('#suche').focus(); $('#suche').select(); }
 }
-$('#such-auf').addEventListener('click', () => sucheAuf(!document.body.classList.contains('suche-offen')));
+function filterAuf(auf) {
+  document.body.classList.toggle('filter-offen', auf); $('#such-auf').setAttribute('aria-expanded', auf);
+  try { localStorage.setItem('filter-offen', auf ? '1' : ''); } catch { }
+}
+$('#such-auf').addEventListener('click', () => schmal.matches ? sucheAuf(!document.body.classList.contains('suche-offen'))
+  : filterAuf(!document.body.classList.contains('filter-offen')));
+const lupeZiel = () => $('#such-auf').setAttribute('aria-controls', schmal.matches ? 'suche' : 'filter');
+schmal.addEventListener('change', lupeZiel); lupeZiel();
+try { if (localStorage.getItem('filter-offen')) filterAuf(true); } catch { }
 $('#suche').addEventListener('blur', () => { if (schmal.matches) setTimeout(() => { if (document.activeElement !== $('#suche') && document.activeElement !== $('#such-auf')) sucheAuf(false); }, 150); });
 $('#suche').addEventListener('keydown', e => { if (e.key === 'Escape' && schmal.matches) { e.stopPropagation(); $('#suche').blur(); sucheAuf(false); } });
 $('#antworten').addEventListener('click', () => { if (!$('#antwort').hidden) $('#antwort-text').focus(); else { const m = letzteMail(); if (m) schreiben(m); } });
