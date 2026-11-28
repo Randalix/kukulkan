@@ -376,6 +376,7 @@ try:
         ok(p.locator('#schreiben textarea').input_value().startswith('Fake-Antwort') and not bl.is_visible(), 'Großer Editor übernimmt den Entwurf, Blase weg')
         ok(p.locator('#schreiben button[type="submit"]').is_disabled(), 'Senden im Nur-Lesen-Modus gesperrt')
         ok(p.locator('#schreiben input[name="subject"]').input_value().lower().startswith('re:'), 'Antwort mit Re:-Betreff')
+        ok(p.locator('#mail-aktionen').is_hidden(), 'Großer Editor: Thread-Knöpfe aus')
         if bilder: p.screenshot(path=str(bilder / 'breit-antworten.png'))
         # Kontakt-Vorschläge beim Verfassen
         for _ in range(40):     # Liste baut im Hintergrund
@@ -389,6 +390,7 @@ try:
         p.keyboard.press('Escape'); time.sleep(0.2)
         p.click('#neu-kopf'); p.wait_for_selector('#schreiben input[name="to"]')
         an = p.locator('#schreiben input[name="to"]')
+        ok(p.locator('#mail-aktionen').is_hidden() and p.locator('#mail-titel').inner_text() == 'Neue Mail', 'Verfassen: keine Knöpfe der vorigen Unterhaltung')
         an.click(); an.type('ber', delay=30); p.wait_for_selector('#kvor-to:not([hidden]) li', timeout=5000)
         ok(p.locator('#kvor-to li').count() == 2 and p.locator('#kvor-to li').first.inner_text().startswith('Bertha Beispiel'), 'Vorschläge unter „An“')
         if bilder: p.screenshot(path=str(bilder / 'breit-kontakte.png'))

@@ -137,6 +137,7 @@
 
   /* Mitte: Mail */
   .mailkopf-aktionen { display: flex; gap: 6px; }
+  .mailkopf-aktionen[hidden] { display: none; }   /* beim Verfassen / ohne Mail keine Thread-Knöpfe */
   .knopf { border: 1px solid var(--linie); background: var(--karte); border-radius: 10px; padding: 6px 10px; font-size: 14px; white-space: nowrap; }
   .knopf:hover { border-color: var(--akzent); }
   .knopf.primaer { background: var(--akzent); border-color: var(--akzent); color: var(--akzent-text); }
