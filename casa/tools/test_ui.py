@@ -412,6 +412,18 @@ try:
         ok(p.locator('#liste').is_visible() and not p.locator('#mail').is_visible(), 'nur Übersicht sichtbar')
         ok(p.locator('#reiter').is_visible(), 'Reiter unten sichtbar')
         ok(p.locator('#filter').is_visible(), 'Filterleiste über der Liste')
+        ok(not p.locator('#suche').is_visible() and p.locator('#such-auf').is_visible() and p.locator('#neu-kopf').is_visible(), 'Handy: Suche nur als Lupe, Neue Mail oben')
+        y0 = p.locator('.zeile').first.bounding_box()['y']
+        p.click('#such-auf'); time.sleep(0.2)
+        ok(p.locator('#suche').is_visible() and p.evaluate('document.activeElement.id') == 'suche', 'Lupe klappt das Suchfeld auf und fokussiert es')
+        p.fill('#suche', 'tag:inbox'); p.press('#suche', 'Enter'); p.wait_for_selector('.thr'); time.sleep(0.3)
+        p.locator('#filter').click(position={'x': 5, 'y': 5}); time.sleep(0.4)
+        ok(not p.locator('#suche').is_visible(), 'Suchfeld klappt nach dem Verlassen wieder zu')
+        ok(p.locator('#such-auf').evaluate("e => e.classList.contains('aktiv')") == (p.locator('[data-query][aria-pressed="true"]').count() == 0), 'Lupe markiert eine eigene Suche')
+        p.click('#such-auf'); time.sleep(0.2); p.keyboard.press('Escape'); time.sleep(0.3)
+        ok(not p.locator('#suche').is_visible(), 'Esc schließt das Suchfeld')
+        p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.3)
+        ok(abs(p.locator('.zeile').first.bounding_box()['y'] - y0) < 2, f'Liste beginnt höher ({y0:.0f}px)')
         hz = p.locator('.zeile').first.bounding_box()['height']
         ok(hz <= 64, f'Handy-Zeile kompakt ({hz:.0f}px)')
         if bilder: p.screenshot(path=str(bilder / 'handy-liste.png'))
