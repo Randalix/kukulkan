@@ -85,7 +85,9 @@ threading.Thread(target=llm.serve_forever, daemon=True).start()
 env = dict(os.environ, NOTMUCH_CONFIG=str(conf), XDG_CONFIG_HOME=str(tmp / 'xdg'), HOME=str(tmp),
            CASA_LLM_URL=f'http://127.0.0.1:{llm.server_address[1]}/v1', CASA_CONFIG_DIR=str(tmp / 'casa'),
            CASA_THEMEN_ZEITRAUM='date:1970..', CASA_CODEMAN_URL=f'http://127.0.0.1:{cmsrv.server_address[1]}',
-           CASA_CODEMAN_ENV=str(tmp / 'keine-codeman.env'))
+           CASA_CODEMAN_ENV=str(tmp / 'keine-codeman.env'),
+           CASA_ABHOLEN=str(tmp / 'abholen.sh'), CASA_ABHOLEN_ABSTAND='3')   # nie echtes mbsync
+(tmp / 'abholen.sh').write_text(f'#!/bin/sh\necho x >> {tmp}/abgeholt\n'); (tmp / 'abholen.sh').chmod(0o755)
 (mails / 'cur').mkdir(exist_ok=True)
 (mails / 'cur' / 'casa-html-extern:2,').write_text(
     'From: Shop <shop@shop.example>\nTo: joe@example.org\nSubject: Extern HTML\nMessage-ID: <extern@test>\n'
@@ -128,8 +130,9 @@ def casa_dateien(route):
     name = route.request.url.split('/')[-1].split('?')[0]
     route.fulfill(path=str(CASA_CSS / name))
 
-def neue_seite(b, w, h, filter=True):
+def neue_seite(b, w, h, filter=True, stand_takt=0):
     p = b.new_page(viewport={'width': w, 'height': h}, device_scale_factor=2)
+    p.add_init_script(f'window.casaStandTakt = {stand_takt}')   # Nachladen nur im eigenen Test
     p.route('https://casapicante.duckdns.org/casa.*', casa_dateien)
     p.jsfehler = []
     p.on('pageerror', lambda e: p.jsfehler.append(str(e)))
@@ -537,6 +540,32 @@ try:
         ok(p.locator('#liste').is_visible(), 'Mittel: Esc zurück zur Übersicht')
         p.locator('.thr .wer').first.click(); p.wait_for_selector('.msg[open]')
         if bilder: p.click('#ki-auf'); time.sleep(0.5); p.screenshot(path=str(bilder / 'mittel-schublade.png'))
+
+        print('Aktualisieren bei aktiver Nutzung')
+        abgeholt = lambda: len((tmp / 'abgeholt').read_text().splitlines()) if (tmp / 'abgeholt').exists() else 0
+        s1 = json.loads(urlopen(basis + 'casa/api/stand').read())
+        ok(json.loads(urlopen(basis + 'casa/api/stand').read())['stand'] == s1['stand'] and not s1['abholen'] and abgeholt() == 0,
+           'Stempel stabil, ohne aktiv=1 kein Abholen')
+        a1 = json.loads(urlopen(basis + 'casa/api/stand?aktiv=1').read()); a2 = json.loads(urlopen(basis + 'casa/api/stand?aktiv=1').read())
+        time.sleep(0.5)
+        ok(a1['abholen'] and not a2['abholen'] and abgeholt() == 1, f'aktiv=1 stößt Abholen an, höchstens einmal je Abstand ({abgeholt()})')
+        time.sleep(3.1); urlopen(basis + 'casa/api/stand?aktiv=1').read(); time.sleep(0.5)
+        ok(abgeholt() == 2, 'nach dem Abstand wieder')
+        p = neue_seite(b, 1280, 860, stand_takt=1000); p.bring_to_front()
+        n0 = p.locator('.thr').count()
+        nm('tag', '+inbox', '--', 'subject:Kontakt')          # „neue Mail“ im Posteingang
+        p.wait_for_function(f"document.querySelectorAll('.thr').length > {n0}", timeout=8000)
+        ok(p.locator('.thr').count() > n0, f'Liste lädt neu, wenn sich etwas ändert ({n0} → {p.locator(".thr").count()})')
+        p.evaluate('waehle(zustand.threads[0].thread_id, true)')
+        n1 = p.locator('.thr').count()
+        nm('tag', '-inbox', '--', 'subject:Kontakt'); time.sleep(3)
+        ok(p.locator('.thr').count() == n1 and p.evaluate('zustand.auswahl.size') == 1, 'bei Auswahl kein Neuladen')
+        p.evaluate('auswahlLeeren()')
+        p.wait_for_function(f"document.querySelectorAll('.thr').length < {n1}", timeout=8000)
+        ok(p.locator('.thr').count() < n1, 'nach dem Abwählen wird nachgeholt')
+        ok(abgeholt() >= 3, 'aktive Seite stößt Abholen an')
+        ok(not p.jsfehler, f'keine JS-Fehler {p.jsfehler}')
+        p.close()
 
         print('Assistent in anderen Apps (casa.js ✦ → mail.…/assistent)')
         r_as = urlopen(basis + 'assistent'); r_st = urlopen(basis)

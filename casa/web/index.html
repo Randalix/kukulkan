@@ -1179,6 +1179,34 @@ function linkOeffnen(u) {
   oeffne(tid);
 }
 
+/* Aktualisieren bei aktiver Nutzung (Tab sichtbar + Fokus): alle 20 s Stempel prüfen, Server holt ≤ 1×/min ab.
+   Neu geladen wird nur, wenn nichts verloren geht (keine Auswahl, kein Entwurf, kein angefangener Text); sonst später. */
+const STAND_TAKT = window.casaStandTakt ?? 20000;   // Tests: casaStandTakt = 0 schaltet ab
+let standAlt = null, standNachholen = false, standLaeuft = false;
+const appAktiv = () => document.visibilityState === 'visible' && document.hasFocus();
+function standStoertNicht() {
+  const f = document.activeElement;
+  return !zustand.auswahl.size && !zustand.schreiben && !$('#antwort').classList.contains('offen') &&
+    !(f && f.matches('input:not([type=checkbox]):not([type=radio]), textarea') && f.value.trim());
+}
+async function standPruefen() {
+  if (!appAktiv() || standLaeuft) return;
+  standLaeuft = true;
+  try {
+    const r = await api('/casa/api/stand?aktiv=1');
+    if (standAlt && r.stand !== standAlt) standNachholen = true;
+    standAlt = r.stand;
+    if (standNachholen && standStoertNicht()) { standNachholen = false; await Promise.all([ladeMeta(), suche(zustand.query, true)]); }
+  } catch (e) { console.warn('stand', e); }
+  finally { standLaeuft = false; }
+}
+if (STAND_TAKT > 0) {
+  setInterval(standPruefen, STAND_TAKT);
+  document.addEventListener('visibilitychange', standPruefen);
+  addEventListener('focus', standPruefen);
+  standPruefen();
+}
+
 /* Handy: Suchzeile nur auf Abruf (Lupe), schließt beim Verlassen des Feldes und mit Esc */
 function sucheAuf(auf) {
   document.body.classList.toggle('suche-offen', auf); $('#such-auf').setAttribute('aria-expanded', auf);

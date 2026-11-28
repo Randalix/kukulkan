@@ -14,7 +14,9 @@ import json
 import mimetypes
 import os
 import re
+import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -117,6 +119,26 @@ def create_app():
             return {"from": msg.header("from") or "", "subject": msg.header("subject") or "",
                     "date": msg.date, "thread": msg.threadid, "unread": "unread" in msg.tags}
         return None
+
+    # ---- Aktualisieren bei aktiver Nutzung: Stempel für die Oberfläche, Abholen höchstens 1×/min ----
+    ABHOLEN = os.getenv("CASA_ABHOLEN", "systemctl --user start --no-block mbsync.service").split()
+    ABHOLEN_ABSTAND = int(os.getenv("CASA_ABHOLEN_ABSTAND", "60"))
+    abgeholt = {"zeit": 0.0}
+
+    @app.route("/casa/api/stand")
+    def stand():
+        """→ {stand, abholen}. Ändert sich der Stempel, lädt die Oberfläche neu. aktiv=1: Abholen anstoßen."""
+        rev = kukulkan.get_db().revision()
+        abholen = False
+        if request.args.get("aktiv") == "1" and ABHOLEN and time.time() - abgeholt["zeit"] >= ABHOLEN_ABSTAND:
+            abgeholt["zeit"] = time.time()
+            try:
+                subprocess.Popen(ABHOLEN, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                abholen = True
+            except OSError as e:
+                print(f"abholen: {e}", flush=True)
+        return jsonify(stand=f"{rev.uuid.decode() if isinstance(rev.uuid, bytes) else rev.uuid}:{rev.rev}", abholen=abholen)
 
     @app.route("/casa/api/meta")
     def meta():
