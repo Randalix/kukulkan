@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Assistent</title>
 <link rel="icon" href="/favicon.svg">
-<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=8">
-<script src="https://casapicante.duckdns.org/casa.js?v=8"></script>
+<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=9">
+<script src="https://casapicante.duckdns.org/casa.js?v=9"></script>
 <!-- Assistent für alle eigenen Apps: eingebettet von casa.js (Taskbar ✦) als Seitenleiste.
      Kontext (App, Titel, URL, markierter Text, Seitentext) kommt per postMessage von der Seite.
      Antwort: lokales Modell (/casa/api/chat) oder ein Codeman-Agent (/casa/api/codeman/*).
@@ -27,7 +27,8 @@
   .blase.ich { align-self: flex-end; background: var(--akzent); color: var(--akzent-text); border-bottom-right-radius: 4px; }
   .blase.ki { align-self: flex-start; background: var(--karte); border: 1px solid var(--linie); border-bottom-left-radius: 4px; }
   .blase.sys { align-self: center; color: var(--leise); font-size: 12px; text-align: center; }
-  .blase a { display: block; margin-top: 6px; font-size: 12px; color: var(--akzent); }
+  .blase > a { display: block; margin-top: 6px; font-size: 12px; color: var(--akzent); }
+  .blase.md { white-space: normal; }
   form { flex: none; display: flex; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--linie); }
   textarea { flex: 1; min-height: 44px; max-height: 40vh; resize: none; padding: 9px 10px; border: 1px solid var(--linie); border-radius: 12px; background: var(--karte); }
   .senden { padding: 0 14px; border: 0; border-radius: 12px; background: var(--akzent); color: var(--akzent-text); font-weight: 600; cursor: pointer; }
@@ -99,6 +100,13 @@ function kontextText() {
   if (!seite) return '';
   return `App: ${seite.app}\nTitel: ${seite.titel}\nURL: ${seite.url}` + (seite.auswahl ? `\nMarkiert: ${seite.auswahl}` : '') + `\n\n${seite.text}`;
 }
+// Antwort als Markdown (casa.js casaMarkdown: escaped, nur bekannte Elemente); ohne casa.js als Text
+const mdText = (blase, text) => {
+  let box = blase.querySelector(':scope > .casa-md');
+  if (!box) { box = el('div', { class: 'casa-md' }); if (blase.firstChild?.nodeType === 3) blase.firstChild.replaceWith(box); else blase.prepend(box); }
+  if (window.casaMarkdown) box.innerHTML = window.casaMarkdown(text); else box.textContent = text;
+  blase.classList.add('md');
+};
 async function lokal(text) {
   verlauf.push({ role: 'user', content: text });
   const b = blase('ki', '…'), t0 = Date.now();
@@ -108,7 +116,7 @@ async function lokal(text) {
     const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ seite, verlauf }) });
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     const leser = r.body.getReader(), dec = new TextDecoder();
-    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); b.textContent = antwort; $('#verlauf').scrollTop = 1e9; }
+    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); mdText(b, antwort); $('#verlauf').scrollTop = 1e9; }
     if (!antwort) b.textContent = '(keine Antwort)';
     verlauf.push({ role: 'assistant', content: antwort });
   } catch (e) { b.textContent = 'Fehler: ' + e.message; verlauf.pop(); }
@@ -124,7 +132,7 @@ async function codeman(c, text) {
       await new Promise(ok => setTimeout(ok, 2500));
       if (Date.now() - t0 > 30 * 60e3) { b.firstChild.textContent = 'Noch keine Antwort nach 30 min – in Codeman nachsehen.'; break; }
       const st = await api(`/casa/api/codeman/status?sitzung=${encodeURIComponent(r.sitzung)}&gesendet=${r.gesendet}`);
-      if (st.stand === 'fertig') { b.firstChild.textContent = st.antwort; break; }
+      if (st.stand === 'fertig') { mdText(b, st.antwort); break; }
       if (st.stand === 'weg') { b.firstChild.textContent = 'Der Agent wurde beendet.'; break; }
     }
   } catch (e) { b.firstChild.textContent = 'Fehler: ' + e.message; }

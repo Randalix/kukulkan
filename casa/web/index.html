@@ -14,8 +14,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mail">
-<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=8">
-<script src="https://casapicante.duckdns.org/casa.js?v=8" defer></script>
+<link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css?v=9">
+<script src="https://casapicante.duckdns.org/casa.js?v=9" defer></script>
 <style>
   :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: clamp(300px, 25vw, 380px); --ki-schiene: 52px; --spalte-v: clamp(380px, 36vw, 720px); --spalte-r: clamp(400px, 34vw, 680px); --unten: 0px; }
   * { box-sizing: border-box; }
@@ -223,6 +223,7 @@
   #ki-ziel.codeman { border-color: var(--akzent); color: var(--akzent); }
   body:has(#ki-ziel.codeman) #ki-modell { display: none; }
   .blase .cm-link { display: block; margin-top: 6px; font-size: 12px; color: var(--akzent); }
+  .blase.md { white-space: normal; }
   #kategorien { padding-top: 0; }
   #kat-wahl { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); color: inherit; }
   .ki-eingabe textarea { flex: 1; min-height: 64px; max-height: 45vh; font-size: 15px; resize: none; padding: 9px 10px; border: 1px solid var(--linie); border-radius: 12px; background: var(--karte); }
@@ -1350,6 +1351,13 @@ $('#ki-ziel').addEventListener('change', e => {
   kiSys(c ? `Ab jetzt antwortet der Codeman-Agent „${c}“. Er bekommt die geöffnete Mail als Daten mit und arbeitet auf Albus mit deinen Rechten; die erste Antwort dauert etwas.`
           : 'Ab jetzt antwortet wieder das lokale Modell.');
 });
+// Antwort als Markdown (casa.js casaMarkdown: escaped, nur bekannte Elemente); ohne casa.js als Text
+const mdText = (blase, text) => {
+  let box = blase.querySelector(':scope > .casa-md');
+  if (!box) { box = el('div', { class: 'casa-md' }); if (blase.firstChild?.nodeType === 3) blase.firstChild.replaceWith(box); else blase.prepend(box); }
+  if (window.casaMarkdown) box.innerHTML = window.casaMarkdown(text); else box.textContent = text;
+  blase.classList.add('md');
+};
 const cmSitzung = new Map();   // case|thread → letzte Sitzung (nur Anzeige; der Server merkt sich die Zuordnung)
 async function codemanFrage(c, text) {
   blase('ich', text);
@@ -1364,7 +1372,7 @@ async function codemanFrage(c, text) {
       await new Promise(ok => setTimeout(ok, 2500));
       if (Date.now() - t0 > 30 * 60e3) { b.firstChild.textContent = 'Noch keine Antwort nach 30 min – in Codeman nachsehen.'; break; }
       const st = await api(`/casa/api/codeman/status?sitzung=${encodeURIComponent(r.sitzung)}&gesendet=${r.gesendet}`);
-      if (st.stand === 'fertig') { b.firstChild.textContent = st.antwort; break; }
+      if (st.stand === 'fertig') { mdText(b, st.antwort); break; }
       if (st.stand === 'weg') { b.firstChild.textContent = 'Der Agent wurde beendet.'; break; }
     }
   } catch (e) { b.firstChild.textContent = 'Fehler: ' + e.message; }
@@ -1388,7 +1396,7 @@ async function kiFrage(text) {
     const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ thread: zustand.thread, verlauf }) });
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     const leser = r.body.getReader(), dec = new TextDecoder();
-    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); b.textContent = antwort; b.parentElement.parentElement.scrollTop = 1e9; }
+    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); mdText(b, antwort); b.parentElement.parentElement.scrollTop = 1e9; }
     if (!antwort) b.textContent = '(keine Antwort)';
     verlauf.push({ role: 'assistant', content: antwort });
   } catch (e) { b.textContent = 'Fehler: ' + e.message; verlauf.pop(); }

@@ -425,6 +425,13 @@ try:
         p.fill('#ki-text', 'Und die Rechnung?'); p.press('#ki-text', 'Enter')
         p.wait_for_function("[...document.querySelectorAll('#ki-verlauf .blase.ki')].some(b => b.textContent.startsWith('Shopping sagt: Und die Rechnung?'))", timeout=15000)
         ok(len(cm['starts']) == 1 and 'Kontext: nein' in p.locator('#ki-verlauf .blase.ki').last.inner_text(), 'Folgefrage an denselben Agenten')
+        # Agenten-Antwort als Markdown (casa.js casaMarkdown), fremdes HTML bleibt Text
+        p.fill('#ki-text', 'Liste **fett** `code` <img src=x onerror=alert(1)> [x](javascript:alert(1))'); p.press('#ki-text', 'Enter')
+        p.wait_for_function("[...document.querySelectorAll('#ki-verlauf .blase.ki')].some(b => b.textContent.startsWith('Shopping sagt: Liste'))", timeout=15000)
+        md = p.locator('#ki-verlauf .blase.ki').last
+        ok(md.locator('.casa-md strong').inner_text() == 'fett' and md.locator('.casa-md code').inner_text() == 'code', 'Agenten-Antwort als Markdown gerendert')
+        ok(md.locator('img').count() == 0 and md.locator('a[href^="javascript"]').count() == 0 and '<img' in md.inner_text(), 'HTML/javascript: in der Antwort bleibt Text')
+        ok(md.locator('.cm-link').count() == 1, 'Link „in Codeman öffnen“ bleibt')
         sel.select_option(''); time.sleep(0.2)
         ok('codeman' not in (sel.get_attribute('class') or '') and 'lokale Modell' in p.locator('#ki-verlauf .blase.sys').last.inner_text(), 'zurück auf lokal')
         # Kontakt-Vorschläge beim Verfassen
@@ -560,6 +567,7 @@ try:
         fr.locator('#text').fill('Was steht hier?'); fr.locator('#text').press('Enter')
         fr.locator('.blase.ki:has-text("Fake-Antwort")').wait_for(timeout=15000)
         ok('Kontext: ja' in fr.locator('.blase.ki').last.inner_text(), 'lokales Modell antwortet mit Seite als Kontext')
+        ok(fr.locator('.blase.ki.md .casa-md p').count() >= 1, 'Assistent rendert die Antwort als Markdown')
         if bilder: g.screenshot(path=str(bilder / 'garten-assistent.png'))
         fr.locator('#ziel').focus(); time.sleep(0.6); fr.locator('#ziel').select_option('Shopping')
         n_starts = len(cm['starts'])
