@@ -219,6 +219,10 @@
   .ki-karte .reihe > label.haken { flex: 0 1 auto; flex-direction: row; align-items: center; }
   .ki-karte .zeilen { max-height: 60vh; }
   .ki-modell { font-size: 11px; color: var(--leise); font-weight: normal; }
+  #ki-ziel { flex: none; max-width: 150px; font-size: 13px; padding: 4px 6px; border: 1px solid var(--linie); border-radius: 8px; background: var(--karte); color: var(--text); }
+  #ki-ziel.codeman { border-color: var(--akzent); color: var(--akzent); }
+  body:has(#ki-ziel.codeman) #ki-modell { display: none; }
+  .blase .cm-link { display: block; margin-top: 6px; font-size: 12px; color: var(--akzent); }
   #kategorien { padding-top: 0; }
   #kat-wahl { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); color: inherit; }
   .ki-eingabe textarea { flex: 1; min-height: 64px; max-height: 45vh; font-size: 15px; resize: none; padding: 9px 10px; border: 1px solid var(--linie); border-radius: 12px; background: var(--karte); }
@@ -418,6 +422,7 @@
     <button class="ki-schiene" id="ki-schiene" type="button" title="Assistent aufklappen (a)">✦ Assistent</button>
     <div class="kopf">
       <h2>✦ Assistent <span class="ki-modell" id="ki-modell">lokal</span></h2>
+      <select id="ki-ziel" aria-label="Wer antwortet" title="Lokales Modell oder ein Codeman-Agent (Case)"><option value="">lokal</option></select>
       <button class="knopf nur-breit" type="button" id="ki-klapp" title="Assistent einklappen" aria-label="Assistent einklappen">⇥</button>
       <button class="knopf nur-schmal-mittel" type="button" id="ki-zu" aria-label="Assistent schließen">✕</button>
     </div>
@@ -1329,6 +1334,43 @@ function regelListe() {
   return karte;
 }
 
+// Ziel: lokales Modell oder Codeman-Agent in einem Case (nur auf Klick, Mail geht als Daten mit)
+let casesGeladen = false;
+async function casesLaden() {
+  if (casesGeladen) return; casesGeladen = true;
+  try {
+    const { cases } = await api('/casa/api/codeman/cases'), sel = $('#ki-ziel');
+    sel.append(el('optgroup', { label: 'Codeman-Agent' }, cases.map(c => el('option', { value: c }, c))));
+  } catch (e) { casesGeladen = false; console.warn('codeman', e); }
+}
+$('#ki-ziel').addEventListener('pointerdown', casesLaden);
+$('#ki-ziel').addEventListener('focus', casesLaden);
+$('#ki-ziel').addEventListener('change', e => {
+  const c = e.target.value; e.target.classList.toggle('codeman', !!c);
+  kiSys(c ? `Ab jetzt antwortet der Codeman-Agent „${c}“. Er bekommt die geöffnete Mail als Daten mit und arbeitet auf Albus mit deinen Rechten; die erste Antwort dauert etwas.`
+          : 'Ab jetzt antwortet wieder das lokale Modell.');
+});
+const cmSitzung = new Map();   // case|thread → letzte Sitzung (nur Anzeige; der Server merkt sich die Zuordnung)
+async function codemanFrage(c, text) {
+  blase('ich', text);
+  const b = blase('ki', `… ${c} startet`); chatLaeuft = true;
+  const t0 = Date.now(), uhr = setInterval(() => { if (b.firstChild?.nodeType === 3 && b.firstChild.textContent.startsWith('…')) b.firstChild.textContent = `… ${c} arbeitet ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+  try {
+    const m = zustand.thread && !zustand.schreiben ? letzteMail() : null;
+    const r = await post('/casa/api/codeman/frage', { case: c, text, thread: m ? zustand.thread : null, betreff: m?.subject || '' });
+    cmSitzung.set(c + '|' + (zustand.thread || ''), r.sitzung);
+    b.append(el('a', { class: 'cm-link', href: r.link, target: '_blank', rel: 'noopener' }, 'in Codeman öffnen ↗'));
+    for (;;) {
+      await new Promise(ok => setTimeout(ok, 2500));
+      if (Date.now() - t0 > 30 * 60e3) { b.firstChild.textContent = 'Noch keine Antwort nach 30 min – in Codeman nachsehen.'; break; }
+      const st = await api(`/casa/api/codeman/status?sitzung=${encodeURIComponent(r.sitzung)}&gesendet=${r.gesendet}`);
+      if (st.stand === 'fertig') { b.firstChild.textContent = st.antwort; break; }
+      if (st.stand === 'weg') { b.firstChild.textContent = 'Der Agent wurde beendet.'; break; }
+    }
+  } catch (e) { b.firstChild.textContent = 'Fehler: ' + e.message; }
+  finally { clearInterval(uhr); chatLaeuft = false; b.parentElement.parentElement.scrollTop = 1e9; }
+}
+
 // Chat: gestreamt, mit geöffneter Unterhaltung als Kontext
 const verlauf = [];
 let chatLaeuft = false;
@@ -1336,6 +1378,8 @@ async function kiFrage(text) {
   text = text.trim(); if (!text || chatLaeuft) return;
   const m = text.match(/^regel\s*:\s*(.*)$/is);
   if (m) { blase('ich', text); return regel(m[1]); }
+  const ziel = $('#ki-ziel').value;
+  if (ziel) return codemanFrage(ziel, text);
   blase('ich', text); verlauf.push({ role: 'user', content: text });
   const b = blase('ki', '…'); chatLaeuft = true;
   const t0 = Date.now(); const iv = setInterval(() => { if (b.textContent.startsWith('…')) b.textContent = `… ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);

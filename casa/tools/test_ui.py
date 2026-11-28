@@ -50,12 +50,42 @@ class FakeLLM(BaseHTTPRequestHandler):
                    'plus': ['newsletter'], 'minus': ['inbox'], 'erklaerung': 'Fake'}
         b = json.dumps({'choices': [{'message': {'content': json.dumps(out)}}]}).encode()
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b)
+# Fake-Codeman: ein Case, Worker antwortet nach 0,5 s mit der Frage aus der Auftragsdatei
+cm = {'sitz': {}, 'starts': [], 'eingaben': []}
+class FakeCodeman(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def ant(self, d):
+        b = json.dumps({'success': True, 'data': d}).encode()
+        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        p = self.path.split('?')[0]
+        if p == '/api/v1/cases': return self.ant([{'name': 'Shopping', 'location': 'linked-local'}, {'name': 'Familie', 'location': 'linked-local'}])
+        if p == '/api/v1/sessions': return self.ant(list(cm['sitz'].values()))
+        if p.endswith('/wait-output'): return self.ant({'wait': {'matched': True}})
+        if p.endswith('/last-response'): return self.ant({'text': cm['sitz'][p.split('/')[4]]['_a']})
+    def do_POST(self):
+        d = json.loads(self.rfile.read(int(self.headers['Content-Length'])) or b'{}'); p = self.path
+        if p == '/api/v1/quick-start':
+            sid = f'cmsitzung{len(cm["sitz"]) + 1}'; cm['starts'].append(d)
+            cm['sitz'][sid] = {'id': sid, 'status': 'idle', 'isWorking': False, 'turnEndedAt': None, '_a': ''}; return self.ant({'sessionId': sid})
+        if p.endswith('/input'):
+            s_ = cm['sitz'][p.split('/')[4]]; s_.update(status='busy', isWorking=True); cm['eingaben'].append(d)
+            datei = Path(d['input'].split(' ')[1]).read_text()
+            frage = datei.split('## Frage\n\n')[1].split('\n')[0]
+            def fertig():
+                time.sleep(0.5); s_.update(status='idle', isWorking=False, turnEndedAt=int(time.time() * 1000),
+                                           _a=f'Shopping sagt: {frage} (Kontext: {"ja" if "<<<KONTEXT" in datei else "nein"})')
+            threading.Thread(target=fertig, daemon=True).start(); return self.ant({'delivered': True})
+cmsrv = ThreadingHTTPServer(('127.0.0.1', 0), FakeCodeman)
+threading.Thread(target=cmsrv.serve_forever, daemon=True).start()
+
 llm = ThreadingHTTPServer(('127.0.0.1', 0), FakeLLM)
 threading.Thread(target=llm.serve_forever, daemon=True).start()
 
 env = dict(os.environ, NOTMUCH_CONFIG=str(conf), XDG_CONFIG_HOME=str(tmp / 'xdg'), HOME=str(tmp),
            CASA_LLM_URL=f'http://127.0.0.1:{llm.server_address[1]}/v1', CASA_CONFIG_DIR=str(tmp / 'casa'),
-           CASA_THEMEN_ZEITRAUM='date:1970..')
+           CASA_THEMEN_ZEITRAUM='date:1970..', CASA_CODEMAN_URL=f'http://127.0.0.1:{cmsrv.server_address[1]}',
+           CASA_CODEMAN_ENV=str(tmp / 'keine-codeman.env'))
 (mails / 'cur').mkdir(exist_ok=True)
 (mails / 'cur' / 'casa-html-extern:2,').write_text(
     'From: Shop <shop@shop.example>\nTo: joe@example.org\nSubject: Extern HTML\nMessage-ID: <extern@test>\n'
@@ -378,6 +408,25 @@ try:
         ok(p.locator('#schreiben input[name="subject"]').input_value().lower().startswith('re:'), 'Antwort mit Re:-Betreff')
         ok(p.locator('#mail-aktionen').is_hidden(), 'Großer Editor: Thread-Knöpfe aus')
         if bilder: p.screenshot(path=str(bilder / 'breit-antworten.png'))
+        # Assistent an Codeman-Agent übergeben (Case wählen, Mail als Daten, Antwort im Assistenten)
+        p.click('#mail-scroll button:has-text("Verwerfen")') if p.locator('#mail-scroll button:has-text("Verwerfen")').count() else None
+        time.sleep(0.4)
+        sel = p.locator('#ki-ziel'); sel.focus(); p.wait_for_function("document.querySelectorAll('#ki-ziel option').length >= 3", timeout=5000)
+        ok(p.locator('#ki-ziel option').all_inner_texts() == ['lokal', 'Shopping', 'Familie'] or sorted(p.locator('#ki-ziel option').all_inner_texts()) == ['Familie', 'Shopping', 'lokal'], f'Ziel-Auswahl: lokal + Cases ({p.locator("#ki-ziel option").all_inner_texts()})')
+        sel.select_option('Shopping'); time.sleep(0.2)
+        ok('codeman' in sel.get_attribute('class') and 'Codeman-Agent „Shopping“' in p.locator('#ki-verlauf .blase.sys').last.inner_text(), 'Umschalten auf Shopping mit Hinweis')
+        p.fill('#ki-text', 'Wann kommt das Paket?'); p.press('#ki-text', 'Enter')
+        p.wait_for_function("[...document.querySelectorAll('#ki-verlauf .blase.ki')].some(b => b.textContent.startsWith('Shopping sagt'))", timeout=15000)
+        bl_cm = p.locator('#ki-verlauf .blase.ki').last
+        ok(bl_cm.inner_text().startswith('Shopping sagt: Wann kommt das Paket? (Kontext: ja)'), f'Antwort des Agenten im Assistenten, mit Mail als Kontext ({bl_cm.inner_text()[:60]!r})')
+        ok(bl_cm.locator('a.cm-link').get_attribute('href').endswith('#session=cmsitzung1'), 'Link „in Codeman öffnen“')
+        ok(cm['starts'][-1]['caseName'] == 'Shopping' and cm['starts'][-1]['sessionName'].startswith('mail: '), f'Worker im Case gestartet ({cm["starts"][-1]})')
+        if bilder: p.screenshot(path=str(bilder / 'breit-codeman.png'))
+        p.fill('#ki-text', 'Und die Rechnung?'); p.press('#ki-text', 'Enter')
+        p.wait_for_function("[...document.querySelectorAll('#ki-verlauf .blase.ki')].some(b => b.textContent.startsWith('Shopping sagt: Und die Rechnung?'))", timeout=15000)
+        ok(len(cm['starts']) == 1 and 'Kontext: nein' in p.locator('#ki-verlauf .blase.ki').last.inner_text(), 'Folgefrage an denselben Agenten')
+        sel.select_option(''); time.sleep(0.2)
+        ok('codeman' not in (sel.get_attribute('class') or '') and 'lokale Modell' in p.locator('#ki-verlauf .blase.sys').last.inner_text(), 'zurück auf lokal')
         # Kontakt-Vorschläge beim Verfassen
         for _ in range(40):     # Liste baut im Hintergrund
             kv = json.loads(urlopen(basis + 'casa/api/kontakte?q=ber').read())

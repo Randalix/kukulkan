@@ -26,6 +26,7 @@ sys.path.insert(0, str(HIER.parent / "server" / "src"))
 import kukulkan  # noqa: E402
 
 sys.path.insert(0, str(HIER))
+import codeman  # noqa: E402
 import kachel  # noqa: E402
 import kontakte  # noqa: E402
 import ki  # noqa: E402
@@ -287,6 +288,57 @@ def create_app():
         roh = ki.themen(top, regeln.kategorien())
         return jsonify(regeln.themen_speichern(db, roh))
 
+    def thread_kontext(tid) -> str:
+        """Kopf + Text aller Mails der Unterhaltung (für Assistent und Codeman), gekürzt."""
+        if not (isinstance(tid, str) and tid.isalnum()):
+            return ""
+        db = kukulkan.get_db()
+        teile = []
+        for msg in db.messages(f"thread:{tid}", exclude_tags=[],
+                               sort=kukulkan.notmuch2.Database.SORT.OLDEST_FIRST):
+            try:
+                text = kukulkan.get_nested_body(kukulkan.email_from_notmuch(msg))[0]
+            except Exception:  # kaputte Mail: nur Kopf
+                text = ""
+            teile.append(f"Von: {kukulkan.get_header(msg, 'from')}\n"
+                         f"Datum: {kukulkan.get_header(msg, 'date')}\n"
+                         f"Betreff: {kukulkan.get_header(msg, 'subject')}\n\n{text[:6000]}")
+        return "\n\n---\n\n".join(teile)[-24000:]
+
+    # ---- Codeman: Frage an einen Agenten in einem Case (nur auf Klick) ----
+    @app.errorhandler(codeman.CodemanFehler)
+    def codeman_fehler(e):
+        return jsonify({"fehler": str(e)}), 502
+
+    @app.route("/casa/api/codeman/cases")
+    def codeman_cases():
+        return jsonify({"cases": codeman.cases()})
+
+    @app.route("/casa/api/codeman/frage", methods=["POST"])
+    def codeman_frage():
+        d = request.get_json() or {}
+        case, text = d.get("case"), d.get("text")
+        if not (isinstance(case, str) and isinstance(text, str)):
+            abort(400)
+        tid = d.get("thread")
+        if isinstance(tid, str) and tid.isalnum():          # Mail-App: Unterhaltung als Kontext
+            schluessel, kontext, quelle = "thread:" + tid, thread_kontext(tid), "der Mail-App"
+            name = "mail: " + (d.get("betreff") if isinstance(d.get("betreff"), str) else "")[:50]
+        else:                                               # andere App: Seite als Kontext
+            app_name = str(d.get("app") or "einer App")[:60]
+            schluessel = "seite:" + str(d.get("schluessel") or app_name)[:200]
+            kontext, quelle, name = str(d.get("kontext") or "")[:24000], f"der App „{app_name}“", app_name
+        return jsonify(codeman.frage(case, schluessel, text, kontext, quelle,
+                                     name=f"{name or 'Assistent'}"[:60]))
+
+    @app.route("/casa/api/codeman/status")
+    def codeman_status():
+        try:
+            gesendet = int(request.args.get("gesendet", "0"))
+        except ValueError:
+            abort(400)
+        return jsonify(codeman.status(request.args.get("sitzung", ""), gesendet))
+
     @app.route("/casa/api/chat", methods=["POST"])
     def chat():
         """Streamt die Antwort des lokalen Modells als Text."""
@@ -296,21 +348,7 @@ def create_app():
                    and isinstance(m.get("content"), str)]
         if not verlauf or verlauf[-1]["role"] != "user":
             abort(400)
-        kontext = ""
-        tid = d.get("thread")
-        if isinstance(tid, str) and tid.isalnum():
-            db = kukulkan.get_db()
-            teile = []
-            for msg in db.messages(f"thread:{tid}", exclude_tags=[],
-                                   sort=kukulkan.notmuch2.Database.SORT.OLDEST_FIRST):
-                try:
-                    text = kukulkan.get_nested_body(kukulkan.email_from_notmuch(msg))[0]
-                except Exception:  # kaputte Mail: nur Kopf
-                    text = ""
-                teile.append(f"Von: {kukulkan.get_header(msg, 'from')}\n"
-                             f"Datum: {kukulkan.get_header(msg, 'date')}\n"
-                             f"Betreff: {kukulkan.get_header(msg, 'subject')}\n\n{text[:6000]}")
-            kontext = "\n\n---\n\n".join(teile)[-24000:]
+        kontext = thread_kontext(d.get("thread"))
         system = ("Du bist Joes Mail-Assistent in seinem Webmailer. Antworte knapp auf Deutsch. "
                   "Du kannst nichts senden, löschen oder taggen; für Kategorien und Regeln gibt es "
                   "Knöpfe in der Oberfläche. " + ki.UNTRUSTED)
