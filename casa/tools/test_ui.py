@@ -168,12 +168,11 @@ try:
         p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] .inhalt > *')
         ok(p.locator('#mail-titel').inner_text() != 'Keine Mail gewählt', 'Unterhaltung geöffnet')
         ok(p.locator('.thr[aria-current="true"]').count() == 1, 'gewählte Zeile markiert')
-        ok(p.evaluate('document.body.dataset.modus') == 'lesen' and p.locator('#mail').is_visible() and p.locator('#ki-text').is_visible(), 'Lese-Modus: Mail und Assistent offen')
-        mb = p.locator('#mail').bounding_box(); ab = p.locator('#app').bounding_box(); kb = p.locator('#ki').bounding_box()
+        ok(p.evaluate('document.body.dataset.modus') == 'lesen' and p.locator('#mail').is_visible() and p.locator('#ki-schiene').is_visible(), 'Lese-Modus: Mail offen, Assistent als Schiene')
+        mb = p.locator('#mail').bounding_box(); ab = p.locator('#app').bounding_box()
         ok(not p.locator('#liste').is_visible(), 'Lese-Modus: Übersicht ganz ausgeblendet')
-        frei = kb['x'] - ab['x']; mitte = mb['x'] + mb['width'] / 2 - ab['x']
-        ok(mb['width'] <= 990 and abs(mitte - frei / 2) < 20, f'Lese-Modus: Thread mittig ({mb["x"]:.0f}+{mb["width"]:.0f}, frei {frei:.0f})')
-        ok('✉' in p.locator('#ki-kontext').inner_text(), 'Assistent kennt den Kontext')
+        ok(mb['width'] <= 990 and abs(mb['x'] + mb['width'] / 2 - 720) < 10, f'Lese-Modus: Thread mittig ({mb["x"]:.0f}+{mb["width"]:.0f})')
+        ok('✉' in p.locator('#ki-kontext').text_content(), 'Assistent kennt den Kontext')
         if bilder: p.screenshot(path=str(bilder / 'breit-mail.png'))
         time.sleep(0.6); p.mouse.click(ab['x'] + 6, mb['y'] + 200); time.sleep(0.6)   # erst nach dem View-Transition
         ok(p.evaluate('document.body.dataset.modus') == 'uebersicht' and p.locator('#liste').is_visible(), 'Klick auf den Hintergrund: zurück zur Übersicht')
@@ -211,7 +210,8 @@ try:
         such(p, 'tag:inbox'); p.wait_for_selector('.thr'); p.evaluate('document.activeElement.blur()')
         p.keyboard.press('j'); time.sleep(0.4)
         ok(p.locator('.thr[aria-current="true"]').count() == 1, 'Taste j öffnet eine Unterhaltung')
-        if not p.locator('#ki-text').is_visible(): p.keyboard.press('Enter'); p.wait_for_selector('.msg[open]'); time.sleep(0.4)   # Suche führt in die Übersicht
+        p.keyboard.press('Enter'); p.wait_for_selector('.msg[open]'); time.sleep(0.4)   # Suche führt in die Übersicht
+        p.click('#ki-schiene'); time.sleep(0.3)
         # Assistent: Chat (gestreamt, mit Kontext der geöffneten Unterhaltung)
         p.fill('#ki-text', 'Hallo'); p.press('#ki-text', 'Enter')
         p.wait_for_function("() => [...document.querySelectorAll('.blase.ki')].pop()?.textContent.includes('Kontext')")
