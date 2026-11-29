@@ -35,7 +35,11 @@ class FakeLLM(BaseHTTPRequestHandler):
         sys_, nutzer = d['messages'][0]['content'], d['messages'][-1]['content']
         if d.get('stream'):
             self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
-            for t in ['Fake', '-Antwort', f' (Kontext: {"ja" if "<<<MAIL" in sys_ else "nein"})']:
+            stuecke = ['Fake', '-Antwort', f' (Kontext: {"ja" if "<<<MAIL" in sys_ else "nein"})']
+            if 'Glühbirne' in nutzer and '{"aktionen"' in sys_:   # Assistent-Leiste mit Aktions-Protokoll
+                stuecke = ['Vorschlag: Aufgabe anlegen.', '\n\n```json\n{"aktionen": [{"typ": "aufgabe_neu", "text": "Glühbirne ',
+                           'versetzen", "projekt": "haus", "dauer": 30}, {"typ": "notiz", "datei": "../geheim", "text": "x"}]}\n```']
+            for t in stuecke:
                 self.wfile.write(b'data: ' + json.dumps({'choices': [{'delta': {'content': t}}]}).encode() + b'\n\n')
             self.wfile.write(b'data: [DONE]\n\n'); return
         if 'aktuelle Themen' in sys_:
@@ -86,7 +90,14 @@ env = dict(os.environ, NOTMUCH_CONFIG=str(conf), XDG_CONFIG_HOME=str(tmp / 'xdg'
            CASA_LLM_URL=f'http://127.0.0.1:{llm.server_address[1]}/v1', CASA_CONFIG_DIR=str(tmp / 'casa'),
            CASA_THEMEN_ZEITRAUM='date:1970..', CASA_CODEMAN_URL=f'http://127.0.0.1:{cmsrv.server_address[1]}',
            CASA_CODEMAN_ENV=str(tmp / 'keine-codeman.env'),
-           CASA_ABHOLEN=str(tmp / 'abholen.sh'), CASA_ABHOLEN_ABSTAND='3')   # nie echtes mbsync
+           CASA_ABHOLEN=str(tmp / 'abholen.sh'), CASA_ABHOLEN_ABSTAND='3',   # nie echtes mbsync
+           # Assistent-Aktionen: eigene Taskwarrior-Datenbank, leeres Wiki, Kalender ins Leere (nie Joes Daten)
+           CASA_TASKRC=str(tmp / 'taskrc'), CASA_TASK_SYNC='0', CASA_WIKI=str(tmp / 'wiki'), CASA_KALENDER_API='http://127.0.0.1:9/')
+(tmp / 'wiki').mkdir(); (tmp / 'task').mkdir(); (tmp / 'taskrc').write_text(f"data.location={tmp / 'task'}\nnews.version=3.4.2\n")
+def tw_export():
+    r = subprocess.run(['task', f'rc:{tmp / "taskrc"}', 'rc.json.array=1', 'rc.confirmation=0', 'rc.verbose=nothing', 'status:pending', 'export'],
+                       capture_output=True, text=True, env=dict(os.environ, HOME=str(tmp)))
+    return json.loads(r.stdout or '[]')
 (tmp / 'abholen.sh').write_text(f'#!/bin/sh\necho x >> {tmp}/abgeholt\n'); (tmp / 'abholen.sh').chmod(0o755)
 (mails / 'cur').mkdir(exist_ok=True)
 (mails / 'cur' / 'casa-html-extern:2,').write_text(
@@ -607,7 +618,29 @@ try:
         ok('Kontext: ja' in fr.locator('.blase.ki').last.inner_text(), 'lokales Modell antwortet mit Seite als Kontext')
         ok(fr.locator('.blase.ki.md .casa-md p').count() >= 1, 'Assistent rendert die Antwort als Markdown')
         if bilder: g.screenshot(path=str(bilder / 'garten-assistent.png'))
+        # Aktionen: Vorschlag als Karte, JSON-Block unsichtbar, Übernehmen schreibt in Taskwarrior
+        ok(fr.locator('#direkt').is_visible() and not fr.locator('#direkt-an').is_checked(), '„Direkt eintragen“ sichtbar, Standard aus')
+        fr.locator('#text').fill('Glühbirne der Pflanzenlampe versetzen, 30 min'); fr.locator('#text').press('Enter')
+        fr.locator('.karte button:has-text("Übernehmen")').wait_for(timeout=15000)
+        letzte = fr.locator('.blase.ki').last
+        ok('```' not in letzte.inner_text() and '"aktionen"' not in letzte.inner_text(), 'JSON-Block nicht sichtbar')
+        ok('Neue Aufgabe: Glühbirne versetzen (haus · 30 min)' in letzte.inner_text() and 'Verworfen: notiz' in letzte.inner_text(),
+           f'Karte + verworfene Aktion ({letzte.inner_text()!r})')
+        ok(tw_export() == [], 'vor dem Klick nichts eingetragen')
+        if bilder: g.screenshot(path=str(bilder / 'garten-assistent-vorschlag.png'))
+        letzte.locator('.karte button:has-text("Übernehmen")').click()
+        letzte.locator('.karte.ok:has-text("Aufgabe angelegt")').wait_for(timeout=8000)
+        t_ = tw_export()
+        ok(len(t_) == 1 and t_[0]['description'] == 'Glühbirne versetzen' and t_[0].get('project') == 'haus', f'Übernehmen legt Aufgabe an ({t_})')
+        if bilder: g.screenshot(path=str(bilder / 'garten-assistent-uebernommen.png'))
+        fr.locator('#direkt-an').check()
+        fr.locator('#text').fill('Noch eine Glühbirne'); fr.locator('#text').press('Enter')
+        fr.locator('.karte.ok:has-text("Aufgabe angelegt")').nth(1).wait_for(timeout=15000)
+        n_tw, n_btn = len(tw_export()), fr.locator('.blase.ki').last.locator('.karte button:has-text("Übernehmen")').count()
+        ok(n_tw == 2 and n_btn == 0, f'Direkt eintragen: ohne Klick angelegt ({n_tw} Aufgaben, {n_btn} Knöpfe)')
+        fr.locator('#direkt-an').uncheck()
         fr.locator('#ziel').focus(); time.sleep(0.6); fr.locator('#ziel').select_option('Shopping')
+        ok(fr.locator('#direkt').is_hidden(), 'Codeman gewählt: Schalter „Direkt eintragen“ weg')
         n_starts = len(cm['starts'])
         fr.locator('#text').fill('Was brauche ich dafür?'); fr.locator('#text').press('Enter')
         fr.locator('.blase.ki:has-text("Shopping sagt")').wait_for(timeout=15000)

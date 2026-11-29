@@ -32,6 +32,15 @@
   .blase.md { white-space: normal; }
   form { flex: none; display: flex; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--linie); }
   textarea { flex: 1; min-height: 44px; max-height: 40vh; resize: none; padding: 9px 10px; border: 1px solid var(--linie); border-radius: 12px; background: var(--karte); }
+  .karten { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .karte { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--linie); border-radius: 10px; background: var(--papier); font-size: 13px; white-space: normal; }
+  .karte span { flex: 1; }
+  .karte button { flex: none; padding: 4px 10px; border: 1px solid var(--akzent); border-radius: 8px; background: var(--karte); color: var(--akzent); font-size: 12px; cursor: pointer; }
+  .karte.ok { border-color: var(--akzent); }
+  .karte.ok em, .karte.fehler em { flex: none; font-style: normal; font-size: 12px; color: var(--akzent); }
+  .karte.fehler em { color: var(--rot, #b3261e); }
+  #direkt { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 12px; color: var(--leise); border-bottom: 1px solid var(--linie); }
+  #direkt[hidden] { display: none; }
   .senden { padding: 0 14px; border: 0; border-radius: 12px; background: var(--akzent); color: var(--akzent-text); font-weight: 600; cursor: pointer; }
 </style>
 </head>
@@ -42,8 +51,9 @@
   <button class="ic" id="zu" type="button" aria-label="Assistent schließen" title="Schließen">✕</button>
 </div>
 <div id="kontext">Kein Seitenkontext</div>
+<label id="direkt" title="Aus: Vorschläge erscheinen als Karten mit „Übernehmen“. An: der Assistent trägt sofort ein."><input type="checkbox" id="direkt-an"> Direkt eintragen (Aufgaben, Termine, Notizen)</label>
 <div id="verlauf" aria-live="polite">
-  <div class="blase sys">Fragen zu dieser Seite: das lokale Modell antwortet, die Seite verlässt das Haus nicht. Oder oben einen Codeman-Agenten wählen (z. B. Shopping); er bekommt die Seite als Daten und arbeitet auf Albus.</div>
+  <div class="blase sys">Fragen zu dieser Seite: das lokale Modell antwortet, die Seite verlässt das Haus nicht. Es kann Aufgaben, Termine und Wiki-Notizen vorschlagen; eingetragen wird per „Übernehmen“ oder mit „Direkt eintragen“. Oder oben einen Codeman-Agenten wählen (z. B. Shopping); er bekommt die Seite als Daten und arbeitet auf Albus.</div>
 </div>
 <form id="form">
   <textarea id="text" data-casa-diktat rows="1" placeholder="Frag zu dieser Seite …" aria-label="Nachricht an den Assistenten"></textarea>
@@ -99,13 +109,13 @@ async function themaWaehlen() {
   await casesLaden();
   const c = themen[seite.app];
   if (!c || selbstGewaehlt || $('#ziel').value === c) return;
-  $('#ziel').value = c; $('#ziel').classList.add('codeman'); $('#modell').hidden = true;
+  $('#ziel').value = c; $('#ziel').classList.add('codeman'); $('#modell').hidden = true; $('#direkt').hidden = true;
   blase('sys', `Hier antwortet der Themen-Agent „${c}“ (Codeman). Er darf die Dateien seines Themas ändern, z. B. ein Rezept anpassen. Oben auf „lokal“ umstellen, wenn die Seite das Haus nicht verlassen soll.`);
 }
 $('#ziel').addEventListener('pointerdown', casesLaden); $('#ziel').addEventListener('focus', casesLaden);
 $('#ziel').addEventListener('change', e => {
   selbstGewaehlt = true;
-  const c = e.target.value; e.target.classList.toggle('codeman', !!c); $('#modell').hidden = !!c;
+  const c = e.target.value; e.target.classList.toggle('codeman', !!c); $('#modell').hidden = !!c; $('#direkt').hidden = !!c;
   blase('sys', c ? `Ab jetzt antwortet der Codeman-Agent „${c}“. Er bekommt diese Seite als Daten und arbeitet auf Albus mit deinen Rechten.` : 'Ab jetzt antwortet wieder das lokale Modell.');
 });
 api('/casa/api/meta').then(m => { $('#modell').textContent = 'lokal · ' + (m.modell || '').replace(/-dense$/, ''); }).catch(() => { });
@@ -121,18 +131,51 @@ const mdText = (blase, text) => {
   if (window.casaMarkdown) box.innerHTML = window.casaMarkdown(text); else box.textContent = text;
   blase.classList.add('md');
 };
+// Aktionen: das Modell hängt ```json {"aktionen": […]}``` an; der Server prüft, Karten zum Übernehmen
+const direktAn = $('#direkt-an');
+direktAn.checked = localStorage.getItem('casa-assistent-direkt') === '1';
+direktAn.addEventListener('change', () => localStorage.setItem('casa-assistent-direkt', direktAn.checked ? '1' : '0'));
+const ohneBlock = t => { const i = t.search(/```(json)?\s*\{\s*"aktionen"/); return i < 0 ? t : t.slice(0, i).trimEnd(); };
+function aktionenAus(t) {
+  const m = [...t.matchAll(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/g)].pop();
+  if (!m) return [];
+  try { const a = JSON.parse(m[1]).aktionen; return Array.isArray(a) ? a : []; } catch { return []; }
+}
+async function karteAnwenden(k, aktion) {
+  k.querySelector('button')?.remove();
+  const em = el('em', {}, '…'); k.append(em);
+  try { const r = await post('/casa/api/aktionen/anwenden', { aktion }); k.classList.add('ok'); em.textContent = '✓ ' + r.ergebnis; }
+  catch (e) { k.classList.add('fehler'); em.textContent = e.message; k.append(el('button', { type: 'button', onclick: () => { em.remove(); k.classList.remove('fehler'); karteAnwenden(k, aktion); } }, 'Nochmal')); }
+}
+async function aktionenZeigen(b, roh) {
+  if (!roh.length) return;
+  const box = el('div', { class: 'karten' }); b.append(box);
+  let d;
+  try { d = await post('/casa/api/aktionen/pruefen', { aktionen: roh }); }
+  catch (e) { box.append(el('div', { class: 'karte fehler' }, el('em', {}, 'Vorschläge nicht lesbar: ' + e.message))); return; }
+  for (const f of d.fehler) box.append(el('div', { class: 'karte fehler' }, el('span', {}, 'Verworfen: ' + f)));
+  for (const k of d.karten) {
+    const karte = el('div', { class: 'karte' }, el('span', {}, k.text));
+    box.append(karte);
+    if (direktAn.checked) await karteAnwenden(karte, k.aktion);
+    else karte.append(el('button', { type: 'button', onclick: () => karteAnwenden(karte, k.aktion) }, 'Übernehmen'));
+  }
+  $('#verlauf').scrollTop = 1e9;
+}
 async function lokal(text) {
   verlauf.push({ role: 'user', content: text });
   const b = blase('ki', '…'), t0 = Date.now();
   const iv = setInterval(() => { if (b.textContent.startsWith('…')) b.textContent = `… ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
   let antwort = '';
   try {
-    const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ seite, verlauf }) });
+    const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ seite, verlauf, aktionen: true }) });
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     const leser = r.body.getReader(), dec = new TextDecoder();
-    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); mdText(b, antwort); $('#verlauf').scrollTop = 1e9; }
+    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); mdText(b, ohneBlock(antwort) || '…'); $('#verlauf').scrollTop = 1e9; }
     if (!antwort) b.textContent = '(keine Antwort)';
+    else if (!ohneBlock(antwort)) mdText(b, 'Vorschläge:');
     verlauf.push({ role: 'assistant', content: antwort });
+    await aktionenZeigen(b, aktionenAus(antwort));
   } catch (e) { b.textContent = 'Fehler: ' + e.message; verlauf.pop(); }
   finally { clearInterval(iv); }
 }
