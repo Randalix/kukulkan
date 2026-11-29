@@ -136,7 +136,7 @@ def _felder(a: dict, n: dict) -> None:
 
 def notiz_pfad(datei, heute: dt.date | None = None) -> Path:
     """Vorhandene .md im Wiki, sonst AktionFehler. „Tagesnotiz“ = Daily Notes/<heute>.md."""
-    d = str(datei or "").strip().strip("/")
+    d = str(datei or "").strip()
     if d.lower() in ("tagesnotiz", "tagesnotiz.md"):
         d = f"Daily Notes/{(heute or dt.date.today()).isoformat()}.md"
     if d.startswith("[[") and d.endswith("]]"):
