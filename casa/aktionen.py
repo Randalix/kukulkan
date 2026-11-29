@@ -325,6 +325,46 @@ def _kalender(anfrage: dict) -> dict:
         raise AktionFehler(f"Kalender nicht erreichbar ({e})")
 
 
+# ---------- Notiz einfügen ----------
+
+_FUSS = re.compile(r"^\s*$|^---\s*$|^link:|^\*\*Tags:\*\*|^tags:|^(#[^\s#]\S*\s*)+$", re.I)
+
+
+def einfuegen(alt: str, neu: str, abschnitt: str | None = None) -> str:
+    """Text einfügen: vor den Fuß (link:/Tags/---), mit abschnitt ans Ende von „## abschnitt“,
+    nie in „## Journal“ (gehört Joe, Daily Notes/CLAUDE.md). Alles andere bleibt byte-gleich."""
+    z = alt.split("\n")
+    fuss = len(z)
+    while fuss > 0 and _FUSS.match(z[fuss - 1]):
+        fuss -= 1
+    pos = fuss
+    if abschnitt:
+        for h, zeile in enumerate(z[:fuss]):
+            if zeile.strip().lower() == "## " + abschnitt.lower():
+                pos = next((k for k in range(h + 1, fuss) if z[k].startswith("# ") or z[k].startswith("## ")), fuss)
+                break
+    for k in range(pos - 1, -1, -1):            # liegt die Stelle im Journal: davor
+        if z[k].startswith("## ") or z[k].startswith("# "):
+            if z[k].strip().lower() == "## journal":
+                pos = k
+            break
+    while pos > 0 and not z[pos - 1].strip():
+        pos -= 1
+    kopf, rest = z[:pos], z[pos:]
+    teile = kopf + ([""] if kopf else []) + neu.split("\n")
+    if rest and rest[0].strip():
+        teile.append("")
+    teile += rest if rest else [""]
+    return "\n".join(teile)
+
+
+def _schreiben(p: Path, text: str) -> None:
+    tmp = p.with_name(f".{p.name}.casa-tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, p.stat().st_mode & 0o777)
+    os.replace(tmp, p)
+
+
 # ---------- Anwenden ----------
 
 def anwenden(roh: dict) -> str:
@@ -366,12 +406,10 @@ def anwenden(roh: dict) -> str:
             if not antwort.get("ok"):
                 raise AktionFehler(f"Kalender: {antwort.get('fehler') or 'Fehler'}")
             return "Termin eingetragen"
-        # notiz: an das Ende anhängen, Datei bleibt sonst byte-gleich
+        # notiz: vor den Fuß bzw. ans Ende von „## Notizen“ (Tagesnotiz), nie ins Journal
         p = notiz_pfad(a["datei"])
-        alt = p.read_text(encoding="utf-8")
-        trenner = "" if not alt or alt.endswith("\n\n") else ("\n" if alt.endswith("\n") else "\n\n")
-        with p.open("a", encoding="utf-8") as f:
-            f.write(f"{trenner}{a['text']}\n")
+        tages = a["datei"].startswith("Daily Notes/")
+        _schreiben(p, einfuegen(p.read_text(encoding="utf-8"), a["text"], "Notizen" if tages else None))
         return f"An {a['datei'].removesuffix('.md')} angehängt"
 
 

@@ -106,6 +106,18 @@ ok(neu.startswith(alt) and neu == alt + "\nGlühbirne sitzt zu tief.\nVersetzen.
 A.anwenden({"typ": "notiz", "datei": "Tagesnotiz", "text": "Lampe!"})
 ok((wiki / "Daily Notes" / f"{heute}.md").read_text() == "# Heute\n\nLampe!\n", "Tagesnotiz ohne Zeilenende: Leerzeile davor")
 
+E = A.einfuegen
+ok(E("# T\n\nText.\n\nlink: [[X]]\n#Tag #B\n", "Neu") == "# T\n\nText.\n\nNeu\n\nlink: [[X]]\n#Tag #B\n", "vor Fuß (link:/Tags)")
+tn = "# So\n\n## Tagesplan\n- 9:00 x\n\n## Notizen\n- alt\n\n## Journal\nLieber Tag\n\n---\nlink: [[W]]\n#Journal\n"
+ok(E(tn, "- neu", "Notizen") == tn.replace("- alt\n", "- alt\n\n- neu\n"), "Tagesnotiz: ans Ende von ## Notizen")
+tj = "# So\n\n## Journal\nLieber Tag\n\nlink: [[W]]\n"
+ok(E(tj, "neu", "Notizen") == "# So\n\nneu\n\n## Journal\nLieber Tag\n\nlink: [[W]]\n", "nie ins Journal (Journal am Ende, ohne Notizen-Abschnitt)")
+ok(E("", "neu") == "neu\n", "leere Datei")
+(wiki / "Daily Notes" / "j.md").write_text(tn); (wiki / "Daily Notes" / "j.md").chmod(0o640)
+A.anwenden({"typ": "notiz", "datei": "Daily Notes/j.md", "text": "- per Aktion"})
+ok("- alt\n\n- per Aktion\n\n## Journal\nLieber Tag" in (wiki / "Daily Notes" / "j.md").read_text()
+   and oct((wiki / "Daily Notes" / "j.md").stat().st_mode & 0o777) == "0o640", "anwenden: Tagesnotiz in ## Notizen, Rechte bleiben")
+
 print("Kontext")
 A.anwenden({"typ": "aufgabe_neu", "text": "Steuererklärung", "tags": ["agent"]})
 A.anwenden({"typ": "aufgabe_neu", "text": "Pflanzenlampe Zeitschaltuhr prüfen"})
