@@ -93,6 +93,28 @@ try:
 except A.AktionFehler:
     ok(True, "zweites Erledigen abgelehnt (nur offene)")
 
+print("anwenden: Projekt umbenennen/zusammenführen")
+ok(A.pruefen({"typ": "projekt_umbenennen", "von": " house ", "nach": "haus", "x": 1}) == {"typ": "projekt_umbenennen", "von": "house", "nach": "haus"},
+   "projekt_umbenennen normalisiert")
+ok(wirft({"typ": "projekt_umbenennen", "von": "haus", "nach": "haus"}, "gleich") and wirft({"typ": "projekt_umbenennen", "von": "a b", "nach": "x"}, "von")
+   and wirft({"typ": "projekt_umbenennen", "von": "house", "nach": "rc.data.location:/tmp"}, "nach") and wirft({"typ": "projekt_umbenennen", "von": "house", "nach": ".x"}),
+   "gleicher Name, Leerzeichen, task-Syntax, Punkt am Anfang abgelehnt")
+for text, proj in [("Dach", "house"), ("Spüle", "house.kueche"), ("Alt erledigt", "house"), ("Fenster", "haus"), ("Fremd", "houseboat")]:
+    A.anwenden({"typ": "aufgabe_neu", "text": text, "projekt": proj})
+erl = [x for x in A.export(["status:pending"]) if x["description"] == "Alt erledigt"][0]["uuid"]
+A.anwenden({"typ": "aufgabe_erledigt", "uuid": erl[:8]})
+ok("Projekte: " in A.kontext("") and "house" in A.kontext("").split("Projekte: ")[1].split("\n")[0], "Kontext listet Projekte")
+ok(A.beschreiben(A.pruefen({"typ": "projekt_umbenennen", "von": "house", "nach": "haus"})) == "Projekt house zusammenführen mit haus (3 Aufgaben)",
+   "Karte: zusammenführen, 3 Aufgaben (houseboat zählt nicht)")
+ok(A.anwenden({"typ": "projekt_umbenennen", "von": "house", "nach": "haus"}) == "3 Aufgaben von house nach haus verschoben", "zusammengeführt")
+pj = {x["description"]: (x.get("project"), x["status"]) for x in A.export(["status.not:deleted"])}
+ok(pj["Dach"] == ("haus", "pending") and pj["Spüle"] == ("haus.kueche", "pending") and pj["Alt erledigt"] == ("haus", "completed")
+   and pj["Fenster"] == ("haus", "pending") and pj["Fremd"] == ("houseboat", "pending"), f"Projekte nachher ({pj})")
+try:
+    A.anwenden({"typ": "projekt_umbenennen", "von": "house", "nach": "haus"}); ok(False, "leeres Projekt abgelehnt")
+except A.AktionFehler as e:
+    ok("keine Aufgaben" in str(e), "zweites Mal: keine Aufgaben mehr")
+
 print("anwenden: Kalender, Notiz")
 A.anwenden({"typ": "termin_neu", "titel": "Elektriker", "datum": "2026-12-04", "start": "9:30", "kal": "shared"})
 A.anwenden({"typ": "termin_neu", "titel": "Urlaub", "datum": "2026-12-31", "ganztags": True})
