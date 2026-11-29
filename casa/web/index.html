@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="https://casapicante.duckdns.org/casa.css">
 <script src="https://casapicante.duckdns.org/casa.js" defer></script>
 <script src="https://casapicante.duckdns.org/casa-md.js" defer></script>
+<script src="/aktionen.js" defer></script>
 <style>
   :root { --bg: var(--papier); --rand: var(--linie); --spalte-l: clamp(300px, 25vw, 380px); --ki-schiene: 52px; --spalte-v: clamp(380px, 36vw, 720px); --spalte-r: clamp(400px, 34vw, 680px); --unten: 0px;
     --neu: #1e7e34; /* Zähler „neu“ */ }
@@ -1426,12 +1427,15 @@ async function kiFrage(text) {
   const t0 = Date.now(); const iv = setInterval(() => { if (b.textContent.startsWith('…')) b.textContent = `… ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
   let antwort = '';
   try {
-    const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ thread: zustand.thread, verlauf }) });
+    const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ thread: zustand.thread, verlauf, aktionen: true }) });
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     const leser = r.body.getReader(), dec = new TextDecoder();
-    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); mdText(b, antwort); b.parentElement.parentElement.scrollTop = 1e9; }
+    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); mdText(b, window.casaAktionen.ohneBlock(antwort) || '…'); b.parentElement.parentElement.scrollTop = 1e9; }
     if (!antwort) b.textContent = '(keine Antwort)';
+    else if (!window.casaAktionen.ohneBlock(antwort)) mdText(b, 'Vorschläge:');
     verlauf.push({ role: 'assistant', content: antwort });
+    // Vorschläge (Aufgabe, Termin, Notiz) nur per Klick: Mails stammen von Fremden, kein „Direkt eintragen“
+    await window.casaAktionen.zeigen(b, window.casaAktionen.aus(antwort)); b.parentElement.parentElement.scrollTop = 1e9;
   } catch (e) { b.textContent = 'Fehler: ' + e.message; verlauf.pop(); }
   finally { clearInterval(iv); chatLaeuft = false; }
 }
