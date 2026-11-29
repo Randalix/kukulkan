@@ -50,7 +50,7 @@ Die Oberfläche zeigt jede Aktion als Karte; eingetragen ist erst, wenn Joe sie 
 „Direkt eintragen“ an ist. Sag deshalb „Vorschlag:“ statt „notiert“ oder „eingetragen“.
 
 Aktionen:
-- {"typ":"aufgabe_neu","text":"Glühbirne der Pflanzenlampe versetzen (Wohnzimmer)","projekt":"haus","tags":["wohnzimmer"],"prio":"H|M|L","dauer":30,"faellig":"YYYY-MM-DD"}
+- {"typ":"aufgabe_neu","text":"Fahrradreifen flicken","projekt":"haus","tags":["keller"],"prio":"H|M|L","dauer":30,"faellig":"YYYY-MM-DD"}
 - {"typ":"aufgabe_aendern","uuid":"<8 Zeichen aus der Liste>","text":"…","projekt":"…","tags_plus":["…"],"tags_minus":["…"],"prio":"H|M|L","faellig":"YYYY-MM-DD","dauer":45,"notiz":"Anmerkung"}
 - {"typ":"aufgabe_erledigt","uuid":"<8 Zeichen aus der Liste>"}
 - {"typ":"termin_neu","titel":"…","datum":"YYYY-MM-DD","start":"15:00","ende":"16:00","kal":"default|shared","ganztags":false}
