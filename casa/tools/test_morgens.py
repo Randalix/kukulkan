@@ -114,6 +114,7 @@ ok(len(anfragen) == vorher, "ohne Modell-Anfrage")
 print("Joes Regel geht vor")
 regeln.speichere({"name": "News ist Info", "query": "from:news@news.example", "plus": ["info"], "minus": []})
 neu2 = mail("News <news@news.example>", "Ausgabe neu 2"); nm("new", "--quiet")
+nm("tag", "--batch", f"--input={regeln.FILTER}")      # Hook: erst Joes Filterdatei, dann regeln.batch
 nm("tag", "--batch", f"--input={tmp / 'casa/regeln.batch'}")
 ok("info" in tags(neu2) and "newsletter" not in tags(neu2), f"eigene Regel statt gelernter ({tags(neu2)})")
 

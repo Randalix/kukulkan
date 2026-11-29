@@ -2,17 +2,20 @@
 
 Ablage in CASA_CONFIG_DIR (Default ~/.config/mail-web):
   kategorien.json  [{name, tag, hilfe}]
-  regeln.json      [{id, name, query, plus, minus, aktiv, erstellt}]
-  regeln.batch     erzeugt; der post-new-Hook ruft `notmuch tag --batch --input=…` auf.
-Jede Regel wirkt im Hook nur auf `tag:new and not tag:geregelt`, danach `+geregelt`.
+  regeln.batch     erzeugt (Anbieter-Spam, gelernte Absender, +geregelt); der post-new-Hook ruft
+                   `notmuch tag --batch --input=…` auf.
+Filter (Joes Regeln): eine normale notmuch-Batch-Datei FILTER (~/.config/notmuch/default/filter.batch),
+die der Hook VOR regeln.batch ausführt. Joe, die Agenten und die Mail-App ändern sie direkt; Format:
+  # Name
+  +tag -inbox -- tag:new and not tag:geregelt and (<query>)
+(Joe 2026-11-29: „der agent soll notmuch filtering verwalten“, eine Datei statt eigener Schicht.)
 """
-import datetime
+import hashlib
 import json
 import os
 import re
 import tempfile
 import time
-import uuid
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
@@ -22,6 +25,16 @@ import spamordner
 
 ORDNER = Path(os.getenv("CASA_CONFIG_DIR", os.path.expanduser("~/.config/mail-web")))
 MARKER = "geregelt"
+FILTER = Path(os.getenv("CASA_FILTER") or (ORDNER / "filter.batch" if os.getenv("CASA_CONFIG_DIR")
+                                           else Path.home() / ".config/notmuch/default/filter.batch"))
+FILTER_KOPF = """\
+# notmuch-Filter: eine Zeile je Filter im Format von `notmuch tag --batch`, ausgeführt vom
+# post-new-Hook (vor regeln.batch der Mail-App). Jede Zeile wirkt nur auf neue, noch nicht
+# geregelte Mails:   +tag -inbox -- tag:new and not tag:geregelt and (<query>)
+# Ein Kommentar direkt über einer Zeile ist ihr Name. Verwaltet von Joe, den Agenten und der Mail-App.
+"""
+SCOPE = f"tag:new and not tag:{MARKER} and ("
+_ZEILE = re.compile(r"^((?:[+-][^\s]+\s+)+)--\s+(.+)$")
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 # Tags, die die App nie setzen/entfernen darf (Zustand von notmuch/Hooks)
 GESCHUETZT = {"new", MARKER, "deleted", "sent", "draft", "attachment", "signed", "encrypted",
@@ -82,8 +95,109 @@ def wichtig_query() -> str:
     return "tag:inbox and (tag:flagged or not (" + " or ".join(f"tag:{t}" for t in unwichtig) + "))"
 
 
+def _filter_id(zeile: str) -> str:
+    return hashlib.sha1(zeile.encode()).hexdigest()[:8]
+
+
 def regeln() -> List[Dict[str, Any]]:
-    return _lies("regeln.json", [])
+    """Filter aus FILTER als Regeln {id, name, query, plus, minus, aktiv, zeile}."""
+    _migriere()
+    if not FILTER.exists():
+        return []
+    aus, name = [], None
+    for z in FILTER.read_text(encoding="utf8").splitlines():
+        s = z.strip()
+        if not s:
+            name = None
+        elif s.startswith("#"):
+            name = s[1:].strip()
+        else:
+            m = _ZEILE.match(s)
+            if m:
+                ops, q = m.group(1).split(), m.group(2).strip()
+                innen = q[len(SCOPE):-1] if q.startswith(SCOPE) and q.endswith(")") else q
+                aus.append({"id": _filter_id(s), "name": (name or innen)[:60], "query": innen, "zeile": s,
+                            "plus": [o[1:] for o in ops if o[0] == "+"], "minus": [o[1:] for o in ops if o[0] == "-"],
+                            "aktiv": True})
+            name = None
+    return aus
+
+
+def filter_zeile(plus: List[str], minus: List[str], query: str) -> str:
+    ops = " ".join([f"+{t}" for t in plus] + [f"-{t}" for t in minus])
+    return f"{ops} -- {SCOPE}{query})"
+
+
+def pruefe_filterzeile(db: notmuch2.Database, zeile: str) -> Dict[str, Any]:
+    """Zeile im Filterformat prüfen (Tags, Bereich tag:new/geregelt, Query) → Regel + Treffer bisher."""
+    s = " ".join(str(zeile or "").split())
+    m = _ZEILE.match(s)
+    if not m:
+        raise RegelFehler("Format: +tag -tag -- " + SCOPE + "<query>)")
+    q = m.group(2).strip()
+    if not (q.startswith(SCOPE) and q.endswith(")")):
+        raise RegelFehler("Filter wirken nur auf neue Mails: Query muss mit „" + SCOPE + "“ beginnen und mit „)“ enden")
+    ops = m.group(1).split()
+    r = normalisiere(db, {"query": q[len(SCOPE):-1], "plus": [o[1:] for o in ops if o[0] == "+"],
+                          "minus": [o[1:] for o in ops if o[0] == "-"]})
+    r["zeile"] = filter_zeile(r["plus"], r["minus"], r["query"])
+    return r
+
+
+def _filter_schreiben(text: str) -> None:
+    FILTER.parent.mkdir(parents=True, exist_ok=True)
+    modus = FILTER.stat().st_mode & 0o777 if FILTER.exists() else 0o600
+    fd, tmp = tempfile.mkstemp(dir=FILTER.parent, prefix="." + FILTER.name)
+    with os.fdopen(fd, "w", encoding="utf8") as f:
+        f.write(text)
+    os.chmod(tmp, modus)
+    os.replace(tmp, FILTER)
+
+
+def filter_hinzufuegen(name: str, zeile: str) -> Dict[str, Any]:
+    alt = FILTER.read_text(encoding="utf8") if FILTER.exists() else FILTER_KOPF
+    if any(r["zeile"] == zeile for r in regeln()):
+        raise RegelFehler("Filter gibt es schon")
+    name = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
+    _filter_schreiben(alt.rstrip("\n") + "\n\n" + (f"# {name}\n" if name else "") + zeile + "\n")
+    if not (ORDNER / "regeln.batch").exists():   # setzt +geregelt; ohne sie griffe ein Filter bei jedem Lauf erneut
+        _schreib("regeln.batch", batch_text())
+    return next(r for r in regeln() if r["zeile"] == zeile)
+
+
+def filter_entfernen(rid_oder_zeile: str) -> bool:
+    """Zeile (per id oder genauem Text) samt Namenskommentar darüber entfernen."""
+    if not FILTER.exists():
+        return False
+    z = FILTER.read_text(encoding="utf8").split("\n")
+    ziel = " ".join(str(rid_oder_zeile).split())
+    for i, zeile in enumerate(z):
+        s = zeile.strip()
+        if s and not s.startswith("#") and (s == ziel or _filter_id(s) == ziel):
+            von = i - 1 if i > 0 and z[i - 1].strip().startswith("#") and (i < 2 or z[i - 2].strip() == "") else i
+            del z[von:i + 1]
+            if von > 0 and von < len(z) and not z[von - 1].strip() and not z[von].strip():
+                del z[von]
+            _filter_schreiben("\n".join(z))
+            return True
+    return False
+
+
+def _migriere() -> None:
+    """Einmalig: alte regeln.json (Mail-App) in die Filterdatei übernehmen."""
+    alt = ORDNER / "regeln.json"
+    if not alt.exists():
+        return
+    try:
+        liste = json.loads(alt.read_text(encoding="utf8"))
+    except ValueError:
+        return
+    text = FILTER.read_text(encoding="utf8") if FILTER.exists() else FILTER_KOPF
+    for r in liste:
+        if r.get("aktiv", True):
+            text = text.rstrip("\n") + f"\n\n# {r['name']}\n" + filter_zeile(r["plus"], r["minus"], r["query"]) + "\n"
+    _filter_schreiben(text)
+    alt.rename(alt.with_name("regeln.json.migriert"))
 
 
 THEMEN_ZEITRAUM = os.getenv("CASA_THEMEN_ZEITRAUM", "date:6w..")   # Themen sind „aktuell“
@@ -201,16 +315,12 @@ def gelernt_speichern(absender: Dict[str, str]) -> None:
     _schreib("regeln.batch", batch_text(regeln()))
 
 
-def batch_text(liste: List[Dict[str, Any]]) -> str:
+def batch_text(_liste: Any = None) -> str:
     import spamordner
     zeilen = ["# erzeugt von mail_web/casa/regeln.py – nicht von Hand ändern",
               # Anbieter-Spam (Junk / Gmail-Spam) gar nicht erst in den Posteingang (Joe 2026-11-28)
               f"+spam -inbox -- tag:new and {spamordner.anbieter_spam_query()}"]
-    for r in liste:
-        if not r.get("aktiv", True):
-            continue
-        ops = " ".join([f"+{t}" for t in r["plus"]] + [f"-{t}" for t in r["minus"]])
-        zeilen.append(f"{ops} -- tag:new and not tag:{MARKER} and ({r['query']})")
+    # Joes Regeln stehen in der Filterdatei (FILTER), die der Hook vorher ausführt
     # Gelernte Absender: nur Kategorie, nur wenn noch keine gesetzt ist (Joes Regeln zuerst)
     kats = {k["tag"] for k in kategorien()}
     ohne = " or ".join(f"tag:{k}" for k in sorted(kats))
@@ -222,24 +332,12 @@ def batch_text(liste: List[Dict[str, Any]]) -> str:
 
 
 def speichere(regel: Dict[str, Any]) -> Dict[str, Any]:
-    liste = regeln()
-    r = {"id": uuid.uuid4().hex[:8], "name": regel["name"], "query": regel["query"],
-         "plus": regel["plus"], "minus": regel["minus"], "aktiv": True,
-         "erstellt": datetime.datetime.now().isoformat(timespec="seconds")}
-    liste.append(r)
-    _schreib("regeln.json", liste)
-    _schreib("regeln.batch", batch_text(liste))
-    return r
+    """Regel aus der Oberfläche → Zeile in der Filterdatei."""
+    return filter_hinzufuegen(regel["name"], filter_zeile(regel["plus"], regel["minus"], regel["query"]))
 
 
 def loesche(rid: str) -> bool:
-    liste = regeln()
-    neu = [r for r in liste if r["id"] != rid]
-    if len(neu) == len(liste):
-        return False
-    _schreib("regeln.json", neu)
-    _schreib("regeln.batch", batch_text(neu))
-    return True
+    return filter_entfernen(rid)
 
 
 def schreib_db(retries: int = 20) -> notmuch2.Database:
