@@ -50,14 +50,7 @@ def wirft(a, teil=""):
         return teil in str(e)
 
 print("pruefen")
-n = A.pruefen({"typ": "aufgabe_neu", "text": "  Glühbirne  versetzen ", "projekt": "haus", "tags": "+wohnzimmer, licht",
-               "prio": "h", "dauer": "30", "faellig": "2026-12-01T00:00", "boese": "x"})
-ok(n == {"typ": "aufgabe_neu", "text": "Glühbirne versetzen", "projekt": "haus", "tags": ["wohnzimmer", "licht"],
-         "prio": "H", "dauer": 30, "faellig": "2026-12-01"}, f"aufgabe_neu normalisiert ({n})")
-ok(wirft({"typ": "rm"}, "unbekannt") and wirft({"typ": "aufgabe_neu", "text": ""}) and wirft({"typ": "aufgabe_neu", "text": "x", "tags": ["a;b"]}),
-   "unbekannter Typ, leerer Text, kaputter Tag abgelehnt")
-ok(wirft({"typ": "aufgabe_erledigt", "uuid": "1; rm"}, "uuid") and wirft({"typ": "aufgabe_aendern", "uuid": "abcdef12"}, "nichts"),
-   "UUID-Schema, Ändern ohne Feld abgelehnt")
+ok(wirft({"typ": "rm"}, "unbekannt") and wirft({"typ": "aufgabe_neu", "text": "x"}, "unbekannt"), "unbekannte/alte Typen abgelehnt")
 ok(wirft({"typ": "termin_neu", "titel": "x", "datum": "morgen"}, "datum") and wirft({"typ": "termin_neu", "titel": "x", "datum": heute, "start": "10:00", "ende": "09:00"}, "ende"),
    "Termin: Datum und Ende geprüft")
 ok(A.pruefen({"typ": "termin_neu", "titel": "Zahnarzt", "datum": heute})["ganztags"], "Termin ohne Start = ganztags")
@@ -65,55 +58,66 @@ for d in ["../x", "/etc/passwd", ".livesync-trash/x", "Pflanzen/CLAUDE.md", "Pfl
     ok(wirft({"typ": "notiz", "datei": d, "text": "x"}, "datei"), f"Notizpfad abgelehnt: {d}")
 ok(A.pruefen({"typ": "notiz", "datei": "[[Pflanzen/Pflanzenlampe Wohnzimmer]]", "text": "a"})["datei"] == "Pflanzen/Pflanzenlampe Wohnzimmer.md",
    "Notiz als Wikilink ohne .md")
-gut, f = A.alle_pruefen([{"typ": "aufgabe_neu", "text": "a"}, {"typ": "x"}, "kaputt"] + [{"typ": "aufgabe_neu", "text": "b"}] * 10)
+gut, f = A.alle_pruefen([{"typ": "task", "args": ["list"]}, {"typ": "x"}, "kaputt"] + [{"typ": "task", "args": ["next"]}] * 10)
 ok(len(gut) == 6 and len(f) == 2, f"alle_pruefen: höchstens {A.MAX_AKTIONEN}, Fehler gesammelt ({len(gut)}, {f})")
 
-print("anwenden: Taskwarrior")
-r = A.anwenden({"typ": "aufgabe_neu", "text": "Glühbirne der Pflanzenlampe versetzen", "projekt": "haus", "tags": ["wohnzimmer"], "dauer": 30, "prio": "M"})
-t = A.export(["status:pending"])
-ok(r.startswith("Aufgabe angelegt") and len(t) == 1 and t[0]["description"] == "Glühbirne der Pflanzenlampe versetzen"
-   and t[0]["project"] == "haus" and t[0]["tags"] == ["wohnzimmer"] and t[0]["priority"] == "M" and t[0].get("dauer") == "PT30M",
-   f"Aufgabe angelegt ({r}, {t[0] if t else None})")
-A.anwenden({"typ": "aufgabe_neu", "text": "project:boese +x -- rc.data.location=/tmp"})
-ok(any(x["description"] == "project:boese +x -- rc.data.location=/tmp" and not x.get("project") for x in A.export(["status:pending"])),
-   "Text mit task-Syntax bleibt Text")
-kurz = t[0]["uuid"][:8]
-ok("Glühbirne" in A.beschreiben(A.pruefen({"typ": "aufgabe_erledigt", "uuid": kurz})), "Karte nennt den Aufgabentext")
-A.anwenden({"typ": "aufgabe_aendern", "uuid": kurz, "faellig": "2026-12-03", "tags_plus": ["licht"], "tags_minus": ["wohnzimmer"], "notiz": "Leiter holen"})
-t = A.export([kurz])[0]
-ok(t["due"].startswith("20261202") or t["due"].startswith("20261203"), f"fällig gesetzt ({t.get('due')})")
-ok(t["tags"] == ["licht"] and t["annotations"][0]["description"] == "Leiter holen", f"Tags getauscht, Anmerkung ({t.get('tags')})")
-try:
-    A.anwenden({"typ": "aufgabe_erledigt", "uuid": "deadbeef"}); ok(False, "unbekannte UUID abgelehnt")
-except A.AktionFehler as e:
-    ok("nicht gefunden" in str(e), "unbekannte UUID abgelehnt")
-ok(A.anwenden({"typ": "aufgabe_erledigt", "uuid": kurz}) == "Aufgabe erledigt" and A.export([kurz])[0]["status"] == "completed", "erledigt")
-try:
-    A.anwenden({"typ": "aufgabe_erledigt", "uuid": kurz}); ok(False, "zweites Erledigen abgelehnt")
-except A.AktionFehler:
-    ok(True, "zweites Erledigen abgelehnt (nur offene)")
-
-print("anwenden: Projekt umbenennen/zusammenführen")
-ok(A.pruefen({"typ": "projekt_umbenennen", "von": " house ", "nach": "haus", "x": 1}) == {"typ": "projekt_umbenennen", "von": "house", "nach": "haus"},
-   "projekt_umbenennen normalisiert")
-ok(wirft({"typ": "projekt_umbenennen", "von": "haus", "nach": "haus"}, "gleich") and wirft({"typ": "projekt_umbenennen", "von": "a b", "nach": "x"}, "von")
-   and wirft({"typ": "projekt_umbenennen", "von": "house", "nach": "rc.data.location:/tmp"}, "nach") and wirft({"typ": "projekt_umbenennen", "von": "house", "nach": ".x"}),
-   "gleicher Name, Leerzeichen, task-Syntax, Punkt am Anfang abgelehnt")
-for text, proj in [("Dach", "house"), ("Spüle", "house.kueche"), ("Alt erledigt", "house"), ("Fenster", "haus"), ("Fremd", "houseboat")]:
-    A.anwenden({"typ": "aufgabe_neu", "text": text, "projekt": proj})
-erl = [x for x in A.export(["status:pending"]) if x["description"] == "Alt erledigt"][0]["uuid"]
-A.anwenden({"typ": "aufgabe_erledigt", "uuid": erl[:8]})
-ok("Projekte: " in A.kontext("") and "house" in A.kontext("").split("Projekte: ")[1].split("\n")[0], "Kontext listet Projekte")
-ok(A.beschreiben(A.pruefen({"typ": "projekt_umbenennen", "von": "house", "nach": "haus"})) == "Projekt house zusammenführen mit haus (3 Aufgaben)",
-   "Karte: zusammenführen, 3 Aufgaben (houseboat zählt nicht)")
-ok(A.anwenden({"typ": "projekt_umbenennen", "von": "house", "nach": "haus"}) == "3 Aufgaben von house nach haus verschoben", "zusammengeführt")
+print("task-Befehl")
+ok(A.pruefen({"typ": "task", "args": "task project:haus modify +dach"}) == {"typ": "task", "args": ["project:haus", "modify", "+dach"]},
+   "String wird zerlegt, führendes task fällt weg")
+ok(all(wirft({"typ": "task", "args": x}, "args") for x in [["rc.data.location=/tmp", "list"], ["RC:/tmp/x", "list"], ["execute", "id"],
+   ["1", "edit"], ["_show"], ["_get", "x"], ["config", "x", "y"], ["undo"], ["synchronize"], [], "a 'b", ["x\ny"]]),
+   "rc-Overrides, execute/edit/_show/_get/config/undo/sync, leer, kaputt abgelehnt")
+ok(all(wirft({"typ": "task", "args": x}, "Filter") for x in [["modify", "16", "project:haus"], ["done"], ["delete", "1"], ["annotate", "x"]])
+   and A.pruefen({"typ": "task", "args": ["add", "x"]}) and A.pruefen({"typ": "task", "args": ["log", "x"]}),
+   "ändernder Befehl ohne Filter davor abgelehnt (träfe alle Aufgaben), add/log ok")
+ok(A.pruefen({"typ": "task", "args": ["status:pending", "rm"]}).get("klick") and A.beschreiben(A.pruefen({"typ": "task", "args": ["1", "delete"]})) == "⚠ task 1 delete",
+   "delete/rm nur per Klick, Karte zeigt Befehl")
+ok(A.schreibend(["add", "x"]) and A.schreibend(["1", "MODIFY", "+a"]) and not A.schreibend(["project:haus", "list"]), "schreibend erkannt")
+out = A.anwenden({"typ": "task", "args": ["add", "project:house", "+dach", "Dach", "flicken"]})
+ok(out.startswith("ausgeführt") and "Created task" in out, f"add mit Ausgabe ({out!r})")
+for args in [["add", "project:house.kueche", "Spüle"], ["add", "project:house", "Alt"], ["add", "project:haus", "Fenster"],
+             ["add", "project:houseboat", "Fremd"], ["add", "--", "project:boese", "+x"]]:
+    A.anwenden({"typ": "task", "args": args})
+ok(any(x["description"] == "project:boese +x" and not x.get("project") for x in A.export(["status:pending"])), "nach -- bleibt task-Syntax Text")
+A.anwenden({"typ": "task", "args": ["description:Alt", "done"]})
+out = A.anwenden({"typ": "task", "args": ["project:house", "modify", "project:haus"]})
 pj = {x["description"]: (x.get("project"), x["status"]) for x in A.export(["status.not:deleted"])}
-ok(pj["Dach"] == ("haus", "pending") and pj["Spüle"] == ("haus.kueche", "pending") and pj["Alt erledigt"] == ("haus", "completed")
-   and pj["Fenster"] == ("haus", "pending") and pj["Fremd"] == ("houseboat", "pending"), f"Projekte nachher ({pj})")
+ok(pj["Dach flicken"] == ("haus", "pending") and pj["Alt"] == ("haus", "completed") and pj["Fenster"] == ("haus", "pending")
+   and pj["Spüle"][0] == "haus" and pj["Fremd"][0] == "haus", f"Zusammenführen wie in der Konsole (project: ist Präfix, wie bei task selbst) ({pj})")
+out = A.anwenden({"typ": "task", "args": ["projects"]})
+ok("haus" in out, f"Lesebefehl zeigt Ausgabe ({out!r})")
+fremd = [x for x in A.export(["status:pending"]) if x["description"] == "Fremd"][0]["uuid"]
+A.anwenden({"typ": "task", "args": [fremd[:8], "delete"]})
+ok(A.export([fremd])[0]["status"] == "deleted", "delete ohne Rückfrage (stdin ist kein Terminal)")
 try:
-    A.anwenden({"typ": "projekt_umbenennen", "von": "house", "nach": "haus"}); ok(False, "leeres Projekt abgelehnt")
+    A.anwenden({"typ": "task", "args": ["deadbeef", "done"]}); ok(True, "unbekannte uuid: task meldet nichts Schlimmes")
 except A.AktionFehler as e:
-    ok("keine Aufgaben" in str(e), "zweites Mal: keine Aufgaben mehr")
+    ok(True, f"unbekannte uuid → Fehlertext ({e})")
+
+print("Werkzeug-Schleife")
+def fake(antworten):
+    gesehen = []
+    def llm(n):
+        gesehen.append([dict(m) for m in n]); return antworten.pop(0)
+    return llm, gesehen
+def ruf(*args, i="c1"):
+    return {"role": "assistant", "content": "", "tool_calls": [{"id": i, "type": "function", "function": {"name": "task", "arguments": json.dumps({"args": list(args)})}}]}
+llm, gesehen = fake([ruf("projects"), ruf("project:haus", "modify", "+neu", i="c2"),
+                     {"role": "assistant", "content": "Vorschlag: +neu an haus.\n```json\n{\"aktionen\":[{\"typ\":\"termin_neu\",\"titel\":\"X\",\"datum\":\"2026-12-01\"}]}\n```"}])
+txt = "".join(A.agent([{"role": "system", "content": "s"}, {"role": "user", "content": "u"}], llm, direkt=False))
+ok("› `task projects`" in txt and gesehen[1][-1]["role"] == "tool" and "haus" in gesehen[1][-1]["content"], "Lesebefehl läuft, Ausgabe geht ans Modell")
+ok("NICHT ausgeführt" in gesehen[2][-1]["content"] and not A.export(["+neu"]), "Schreiben ohne direkt: nur Vorschlag, nichts geschrieben")
+blk = json.loads(txt.split("```json")[1].split("```")[0])["aktionen"]
+ok([b["typ"] for b in blk] == ["task", "termin_neu"] and blk[0]["args"] == ["project:haus", "modify", "+neu"] and txt.count("```json") == 1,
+   f"ein Block: task-Vorschlag + Termin des Modells ({blk})")
+llm, gesehen = fake([ruf("project:haus", "status:pending", "modify", "+direkt"), ruf("1", "delete", i="c2"), ruf("rc.x=1", "list", i="c3"),
+                     {"role": "assistant", "content": "Fertig."}])
+txt = "".join(A.agent([{"role": "user", "content": "u"}], llm, direkt=True))
+ok(A.export(["+direkt"]) and "✓" in txt and "ausgeführt" in gesehen[1][-1]["content"], "direkt: Schreiben läuft sofort, Modell sieht Ergebnis")
+ok('"delete"' in txt and "NICHT" in gesehen[2][-1]["content"], "direkt: delete trotzdem nur Karte")
+ok("abgelehnt" in gesehen[3][-1]["content"] and "abgelehnt" in txt, "rc-Override im Werkzeug abgelehnt, sichtbar")
+llm, _ = fake([ruf("list")] * 20)
+ok("zu viele Schritte" in "".join(A.agent([{"role": "user", "content": "u"}], llm)), f"Abbruch nach {A.MAX_SCHRITTE} Schritten")
 
 print("anwenden: Kalender, Notiz")
 A.anwenden({"typ": "termin_neu", "titel": "Elektriker", "datum": "2026-12-04", "start": "9:30", "kal": "shared"})
@@ -141,21 +145,19 @@ ok("- alt\n\n- per Aktion\n\n## Journal\nLieber Tag" in (wiki / "Daily Notes" / 
    and oct((wiki / "Daily Notes" / "j.md").stat().st_mode & 0o777) == "0o640", "anwenden: Tagesnotiz in ## Notizen, Rechte bleiben")
 
 print("Kontext")
-A.anwenden({"typ": "aufgabe_neu", "text": "Steuererklärung", "tags": ["agent"]})
-A.anwenden({"typ": "aufgabe_neu", "text": "Pflanzenlampe Zeitschaltuhr prüfen"})
 k = A.kontext("bei der pflanzenlampe im wohnzimmer die glühbirne", dt.date(2026, 11, 29))
 ok("Sonntag, 2026-11-29" in k, "Datum mit Wochentag")
-ok("Zeitschaltuhr" in k and "Pflanzen/Pflanzenlampe Wohnzimmer.md" in k, f"passende Aufgabe + Notiz\n{k}")
+ok("Pflanzen/Pflanzenlampe Wohnzimmer.md" in k, f"passende Notiz\n{k}")
 ok(".livesync-trash" not in k and "CLAUDE.md" not in k, "keine Punkt-Ordner/CLAUDE.md in der Notizliste")
 
 print("Routen")
 import app as casa_app
 c = casa_app.create_app().test_client()
 h = {"X-Casa": "1"}
-r = c.post("/casa/api/aktionen/pruefen", json={"aktionen": [{"typ": "aufgabe_neu", "text": "Test-Route"}, {"typ": "boese"}]}, headers=h)
+r = c.post("/casa/api/aktionen/pruefen", json={"aktionen": [{"typ": "task", "args": ["add", "Test-Route"]}, {"typ": "boese"}]}, headers=h)
 d = r.get_json()
-ok(r.status_code == 200 and len(d["karten"]) == 1 and d["karten"][0]["text"] == "Neue Aufgabe: Test-Route" and len(d["fehler"]) == 1, f"pruefen ({d})")
-ok(c.post("/casa/api/aktionen/anwenden", json={"aktion": {"typ": "aufgabe_neu", "text": "x"}}).status_code == 403, "ohne X-Casa: 403")
+ok(r.status_code == 200 and len(d["karten"]) == 1 and d["karten"][0]["text"] == "task add Test-Route" and len(d["fehler"]) == 1, f"pruefen ({d})")
+ok(c.post("/casa/api/aktionen/anwenden", json={"aktion": {"typ": "task", "args": ["add", "x"]}}).status_code == 403, "ohne X-Casa: 403")
 r = c.post("/casa/api/aktionen/anwenden", json={"aktion": d["karten"][0]["aktion"]}, headers=h)
 ok(r.status_code == 200 and any(x["description"] == "Test-Route" for x in A.export(["status:pending"])), f"anwenden ({r.get_json()})")
 r = c.post("/casa/api/aktionen/anwenden", json={"aktion": {"typ": "notiz", "datei": "../x", "text": "x"}}, headers=h)

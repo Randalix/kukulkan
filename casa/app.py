@@ -413,7 +413,9 @@ def create_app():
         if kontext and seite and not d.get("thread"):
             system = ("Du bist Joes Assistent in seinen eigenen Web-Apps (Startseite, Kalender, Garten, …). "
                       "Antworte knapp auf Deutsch. " + ki.UNTRUSTED)
-        if d.get("aktionen") is True:                      # Assistent darf per Aktionen eintragen (Karten)
+        mit_aktionen = d.get("aktionen") is True
+        direkt = mit_aktionen and d.get("direkt") is True and not d.get("thread")   # Mails nie direkt
+        if mit_aktionen:                                   # Taskwarrior-Werkzeug + Aktionen (Karten)
             system += ("\n\n" + aktionen.PROTOKOLL + "\n\n" + aktionen.kontext(verlauf[-1]["content"]))
         else:
             system += " Du kannst nichts eintragen, speichern oder notieren; behaupte das auch nie."
@@ -426,7 +428,9 @@ def create_app():
 
         def strom():
             try:
-                for stueck in ki.chat_stream(nachrichten):
+                quelle = (aktionen.agent(nachrichten, lambda n: ki.mit_werkzeugen(n, aktionen.WERKZEUGE), direkt)
+                          if mit_aktionen else ki.chat_stream(nachrichten))
+                for stueck in quelle:
                     yield stueck
             except ki.KiFehler as e:
                 yield f"\n[{e}]"

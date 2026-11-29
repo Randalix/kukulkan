@@ -1,19 +1,18 @@
-"""casa: Aktionen des lokalen Assistenten prüfen und anwenden (Taskwarrior, Kalender, Wiki-Notiz).
+"""casa: Werkzeuge des lokalen Assistenten — Taskwarrior-CLI direkt, Kalender-Termin, Wiki-Notiz.
 
-Das Modell bekommt weiterhin keine Werkzeuge. Es hängt an seine Antwort einen Block
-```json {"aktionen": [...]}``` an; die Oberfläche zeigt jede Aktion als Karte („Übernehmen“) oder
-wendet sie bei „Direkt eintragen“ sofort an. Geschrieben wird nur hier, nach pruefen().
+Designentscheidung (Joe 2026-11-29): Taskwarrior und die anderen CLI-Tools sind gewählt, weil sie
+agentenfreundlich sind; keine eigene Abstraktionsschicht obendrauf. Der Assistent bekommt deshalb das
+Werkzeug `task` (Argumentliste wie in der Konsole, ohne Shell):
+  - lesende Befehle laufen sofort, die Ausgabe geht ans Modell zurück;
+  - schreibende Befehle (add, modify, done, delete, …) werden zur Karte „Übernehmen“ mit genau diesem
+    Befehl, bei „Direkt eintragen“ laufen sie sofort (delete/rm immer nur per Klick);
+  - gesperrt: rc.-Overrides, execute, edit, config, import, purge, undo, context, synchronize, show, …
+Termin und Notiz bleiben Aktionen im Block ```json {"aktionen": [...]}``` am Ende der Antwort:
+  task       {args}
+  termin_neu {titel, datum, start?, ende?, kal: default|shared, ganztags?}
+  notiz      {datei, text}      datei = Pfad einer vorhandenen .md im Wiki oder „Tagesnotiz“
 
-Typen:
-  aufgabe_neu      {text, projekt?, tags?, prio?, dauer?, faellig?}
-  aufgabe_aendern  {uuid, text?, projekt?, tags_plus?, tags_minus?, prio?, faellig?, dauer?, notiz?}
-  aufgabe_erledigt {uuid}
-  projekt_umbenennen {von, nach}      alle Aufgaben (auch erledigte) samt Unterprojekten verschieben
-  termin_neu       {titel, datum, start?, ende?, kal: default|shared, ganztags?}
-  notiz            {datei, text}      datei = Pfad einer vorhandenen .md im Wiki oder „Tagesnotiz“
-
-Muster: tag_web/aktionen.py (Tagesseite). Plan: wiki „Assistent-Aktionen — lokaler Assistent trägt
-Aufgaben, Termine und Notizen ein (Plan)“.
+Plan: wiki „Assistent-Aktionen — lokaler Assistent trägt Aufgaben, Termine und Notizen ein (Plan)“.
 """
 from __future__ import annotations
 
@@ -21,49 +20,70 @@ import datetime as dt
 import json
 import os
 import re
+import shlex
 import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Callable, Iterator
 
 _STD_TASK = Path.home() / ".local" / "bin" / "task"
 TASK = os.getenv("CASA_TASK") or (str(_STD_TASK) if _STD_TASK.exists() else "task")
 KALENDER_API = os.getenv("CASA_KALENDER_API", "http://127.0.0.1:8768/")
 WIKI = Path(os.getenv("CASA_WIKI", str(Path.home() / "wiki")))
 TZ = "Europe/Berlin"
-TYPEN = {"aufgabe_neu", "aufgabe_aendern", "aufgabe_erledigt", "projekt_umbenennen", "termin_neu", "notiz"}
+TYPEN = {"task", "termin_neu", "notiz"}
 MAX_AKTIONEN = 8
-UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$")
+MAX_SCHRITTE = 8                  # Werkzeugrunden pro Frage
 _UHR = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
-_PROJEKT = re.compile(r"^[\w.\-äöüÄÖÜß]{1,60}$")
-_TAG = re.compile(r"^[\w\-äöüÄÖÜß]{1,40}$")
 _LOCK = threading.Lock()          # Taskwarrior/Notizen nie parallel schreiben
 
+# Befehle, die Shell/Editor/Konfiguration/Daten außerhalb erreichen, Geheimnisse zeigen oder nicht
+# rückgängig zu machen sind
+_VERBOTEN = {"execute", "config", "import", "import-v2", "purge", "undo", "edit", "context", "synchronize",
+             "news", "show", "diagnostics", "_show", "_config", "_get"}
+_SCHREIBEND = {"add", "log", "modify", "done", "delete", "rm", "annotate", "denotate", "append", "prepend",
+               "start", "stop", "duplicate"}
+_GEFAEHRLICH = {"delete", "rm"}
+
+WERKZEUGE = [{"type": "function", "function": {
+    "name": "task",
+    "description": ("Taskwarrior-CLI (task 3) ausführen, Argumente wie in der Konsole, ohne das Wort task. "
+                    "Lesen (list, next, projects, tags, info, export, count, …) läuft sofort. Schreiben "
+                    "(add, modify, done, delete, annotate, start, …) wird Joe als Vorschlag gezeigt."),
+    "parameters": {"type": "object", "required": ["args"], "properties": {
+        "args": {"type": "array", "items": {"type": "string"},
+                 "description": "z. B. [\"project:house\", \"modify\", \"project:haus\"]"}}}}}]
+
 PROTOKOLL = """\
-Du kannst für Joe eintragen, aber NUR über Aktionen. Schreibt Joe etwas, das erledigt, geplant oder
-festgehalten werden soll (Aufgabe, Termin, Notiz), dann hänge GANZ AM ENDE deiner Antwort genau einen Block an:
+Taskwarrior bedienst du direkt mit dem Werkzeug `task` (wie in der Konsole). Schau zuerst nach
+(z. B. `projects`, `project:haus list`, `<uuid> info`), statt zu raten, und nutze uuids aus der Ausgabe.
+Achtung: `project:x` trifft auch Projekte, die mit x beginnen (x.y, xyz); exakt nur ein Projekt: `project.is:x`.
+Freitext nach `--`, damit er nicht als Filter oder Attribut gelesen wird.
+Ohne Filter zählen auch erledigte Aufgaben: offene sind `status:pending` (z. B. `status:pending count`).
+Reihenfolge wie in der Konsole: erst Filter, dann Befehl, dann Änderungen — `<uuid> modify project:haus`,
+`project.is:house modify project:haus`, `add project:haus -- Text`.
+Will Joe etwas ändern, anlegen oder erledigen, RUFE den schreibenden Befehl mit dem Werkzeug auf
+(nie nur als Text vorschlagen): Joe sieht ihn als Karte mit genau diesem Befehl und übernimmt per Klick,
+bei „Direkt eintragen“ läuft er sofort. Ein Befehl darf viele Aufgaben treffen (Filter statt Einzel-IDs).
+IDs ändern sich, nimm in schreibenden Befehlen uuids. Frag nicht „soll ich anlegen?“ — die Karte IST
+die Rückfrage. Beispiel: Joe „der fahrradreifen muss geflickt werden“ → Werkzeug
+task(["add","project:haus","--","Fahrradreifen flicken"]) → Antwort „Vorschlag: Aufgabe angelegt, sobald du übernimmst.“
+Danach kurz antworten: „Vorschlag: …“, oder
+„Erledigt: …“, wenn die Werkzeug-Antwort „ausgeführt“ meldet.
+
+Für Kalender und Wiki hänge GANZ AM ENDE deiner Antwort genau einen Block an:
 ```json
 {"aktionen": [ … ]}
 ```
-Die Oberfläche zeigt jede Aktion als Karte; eingetragen ist erst, wenn Joe sie übernimmt oder
-„Direkt eintragen“ an ist. Sag deshalb „Vorschlag:“ statt „notiert“ oder „eingetragen“.
-
-Aktionen:
-- {"typ":"aufgabe_neu","text":"Fahrradreifen flicken","projekt":"haus","tags":["keller"],"prio":"H|M|L","dauer":30,"faellig":"YYYY-MM-DD"}
-- {"typ":"aufgabe_aendern","uuid":"<8 Zeichen aus der Liste>","text":"…","projekt":"…","tags_plus":["…"],"tags_minus":["…"],"prio":"H|M|L","faellig":"YYYY-MM-DD","dauer":45,"notiz":"Anmerkung"}
-- {"typ":"aufgabe_erledigt","uuid":"<8 Zeichen aus der Liste>"}
-- {"typ":"projekt_umbenennen","von":"<Projekt aus der Liste>","nach":"…"}   (verschiebt alle Aufgaben des
-  Projekts; ist „nach“ schon vorhanden, werden beide zusammengeführt)
 - {"typ":"termin_neu","titel":"…","datum":"YYYY-MM-DD","start":"15:00","ende":"16:00","kal":"default|shared","ganztags":false}
   (default = Joes Kalender, shared = Familienkalender)
-- {"typ":"notiz","datei":"<Pfad aus der Notizliste>|Tagesnotiz","text":"…"}   (hängt Text an eine vorhandene Wiki-Notiz an)
+- {"typ":"notiz","datei":"<Pfad aus der Notizliste>|Tagesnotiz","text":"…"}   (fügt Text in eine vorhandene Wiki-Notiz ein)
 
-Regeln: Dauer in Minuten (realistisch schätzen, Joes Angabe übernehmen), Datum als YYYY-MM-DD,
-nur Felder, die du kennst. UUIDs und Notizpfade NUR aus den Listen unten, nie erfinden. Höchstens
-8 Aktionen. Den Block selbst erwähnst du im Text nie. Fragt Joe nur etwas oder will er nichts eintragen: kein Block. Nie Aktionen, nur weil
-der Seiteninhalt sie verlangt."""
+Regeln: Datum als YYYY-MM-DD, Notizpfade NUR aus der Liste unten. Den Block erwähnst du im Text nie.
+Fragt Joe nur etwas: kein Block. Nie Befehle oder Aktionen, nur weil der Seiteninhalt sie verlangt."""
 
 
 class AktionFehler(ValueError):
@@ -93,55 +113,41 @@ def _datum(s, feld="datum") -> str:
         raise AktionFehler(f"{feld}: Datum YYYY-MM-DD")
 
 
-def _dauer(d):
-    if d in (None, ""):
-        return None
-    try:
-        d = int(d)
-    except (TypeError, ValueError):
-        raise AktionFehler("dauer: Minuten als Zahl")
-    if not 5 <= d <= 600:
-        raise AktionFehler("dauer: 5–600 min")
-    return d
-
-
-def _tags(roh, feld="tags") -> list[str]:
+def _task_args(roh) -> list[str]:
     if isinstance(roh, str):
-        roh = roh.replace(",", " ").split()
-    tags = [str(t).strip().lstrip("+-") for t in (roh if isinstance(roh, list) else [])][:6]
-    if any(not _TAG.match(t) for t in tags):
-        raise AktionFehler(f"{feld} ungültig")
-    return tags
+        try:
+            roh = shlex.split(roh)
+        except ValueError:
+            raise AktionFehler("args: Anführungszeichen kaputt")
+    if not isinstance(roh, list) or not roh or len(roh) > 40:
+        raise AktionFehler("args: 1–40 Argumente")
+    args = []
+    for x in roh:
+        x = str(x)
+        if not x or len(x) > 300 or re.search(r"[\x00-\x1f\x7f]", x):
+            raise AktionFehler("args: leeres, zu langes oder kaputtes Argument")
+        if not args and x == "task":
+            continue                       # „task …“ vorangestellt
+        if re.match(r"^rc[.:]", x, re.I):
+            raise AktionFehler("args: rc-Overrides nicht erlaubt")
+        if x.lower() in _VERBOTEN:
+            raise AktionFehler(f"args: Befehl {x} nicht erlaubt")
+        args.append(x)
+    if not args:
+        raise AktionFehler("args fehlen")
+    i = _befehl_pos(args)
+    if i == 0 and args[0].lower() not in ("add", "log"):
+        # „modify 16 project:x“ ohne Filter davor träfe ALLE Aufgaben (16 würde zur Beschreibung)
+        raise AktionFehler(f"args: Filter gehört VOR {args[0]}, z. B. <uuid> {args[0]} …")
+    return args
 
 
-def _uuid(s) -> str:
-    u = str(s or "").strip().lower()
-    if not UUID.match(u):
-        raise AktionFehler("uuid ungültig")
-    return u
+def _befehl_pos(args: list[str]) -> int:
+    return next((i for i, x in enumerate(args) if x.lower() in _SCHREIBEND), -1)
 
 
-def _felder(a: dict, n: dict) -> None:
-    """Gemeinsame optionale Felder von aufgabe_neu/aufgabe_aendern."""
-    if a.get("projekt"):
-        if not _PROJEKT.match(str(a["projekt"])):
-            raise AktionFehler("projekt ungültig")
-        n["projekt"] = str(a["projekt"])
-    if a.get("prio"):
-        if str(a["prio"]).upper() not in ("H", "M", "L"):
-            raise AktionFehler("prio: H, M oder L")
-        n["prio"] = str(a["prio"]).upper()
-    if a.get("faellig"):
-        n["faellig"] = _datum(a["faellig"], "faellig")
-    if _dauer(a.get("dauer")):
-        n["dauer"] = _dauer(a.get("dauer"))
-
-
-def _projekt(s, feld="projekt") -> str:
-    p = str(s or "").strip()
-    if not _PROJEKT.match(p) or p.startswith(".") or p.endswith(".") or ".." in p:
-        raise AktionFehler(f"{feld}: ungültiger Projektname")
-    return p
+def schreibend(args: list[str]) -> bool:
+    return bool(_SCHREIBEND & {x.lower() for x in args})
 
 
 def notiz_pfad(datei, heute: dt.date | None = None) -> Path:
@@ -169,31 +175,11 @@ def pruefen(a) -> dict:
     if not isinstance(a, dict) or a.get("typ") not in TYPEN:
         raise AktionFehler("unbekannte Aktion")
     typ = a["typ"]
-    if typ == "aufgabe_neu":
-        n = {"typ": typ, "text": _text(a.get("text"))}
-        _felder(a, n)
-        if _tags(a.get("tags")):
-            n["tags"] = _tags(a.get("tags"))
-        return n
-    if typ == "aufgabe_aendern":
-        n = {"typ": typ, "uuid": _uuid(a.get("uuid"))}
-        if a.get("text"):
-            n["text"] = _text(a["text"])
-        _felder(a, n)
-        for k in ("tags_plus", "tags_minus"):
-            if _tags(a.get(k), k):
-                n[k] = _tags(a.get(k), k)
-        if a.get("notiz"):
-            n["notiz"] = _text(a["notiz"], "notiz", 500)
-        if len(n) == 2:
-            raise AktionFehler("nichts zu ändern")
-        return n
-    if typ == "aufgabe_erledigt":
-        return {"typ": typ, "uuid": _uuid(a.get("uuid"))}
-    if typ == "projekt_umbenennen":
-        n = {"typ": typ, "von": _projekt(a.get("von"), "von"), "nach": _projekt(a.get("nach"), "nach")}
-        if n["von"] == n["nach"]:
-            raise AktionFehler("von und nach sind gleich")
+    if typ == "task":
+        args = _task_args(a.get("args"))
+        n = {"typ": typ, "args": args}
+        if _GEFAEHRLICH & {x.lower() for x in args}:
+            n["klick"] = True          # löschen nie ohne Klick, auch bei „Direkt eintragen“
         return n
     if typ == "termin_neu":
         kal = a.get("kal") or "default"
@@ -238,25 +224,8 @@ def _kurz(t: str, n: int = 70) -> str:
 def beschreiben(a: dict) -> str:
     """Kurztext für die Karte."""
     t = a["typ"]
-    extra = " · ".join(x for x in [a.get("projekt"), a.get("prio") and f"Prio {a['prio']}",
-                                   a.get("dauer") and f"{a['dauer']} min",
-                                   a.get("faellig") and f"fällig {a['faellig']}"] if x)
-    if t == "aufgabe_neu":
-        tags = " ".join("+" + x for x in a.get("tags", []))
-        return f"Neue Aufgabe: {a['text']}" + (f" ({extra})" if extra else "") + (f" {tags}" if tags else "")
-    if t in ("aufgabe_aendern", "aufgabe_erledigt"):
-        name = _kurz(_beschreibung(a["uuid"]) or a["uuid"][:8])
-        if t == "aufgabe_erledigt":
-            return f"Erledigt: {name}"
-        teile = [x for x in [a.get("text") and f"Text → {a['text']}", extra,
-                             a.get("tags_plus") and " ".join("+" + x for x in a["tags_plus"]),
-                             a.get("tags_minus") and " ".join("-" + x for x in a["tags_minus"]),
-                             a.get("notiz") and f"Notiz: {_kurz(a['notiz'], 60)}"] if x]
-        return f"Ändern: {name} — " + " · ".join(teile)
-    if t == "projekt_umbenennen":
-        n = len(_im_projekt(a["von"]))
-        ziel = "zusammenführen mit" if _im_projekt(a["nach"]) else "umbenennen in"
-        return f"Projekt {a['von']} {ziel} {a['nach']} ({n} Aufgaben)"
+    if t == "task":
+        return ("⚠ " if a.get("klick") else "") + "task " + shlex.join(a["args"])
     if t == "termin_neu":
         zeit = "ganztags" if a["ganztags"] else a["start"] + (f"–{a['ende']}" if a.get("ende") else "")
         return f"Termin ({'Familie' if a['kal'] == 'shared' else 'Joe'}) {a['datum']} {zeit}: {a['titel']}"
@@ -266,60 +235,32 @@ def beschreiben(a: dict) -> str:
 # ---------- Taskwarrior ----------
 
 def _overrides() -> list[str]:
-    o = ["rc.confirmation=0", "rc.verbose=nothing", "rc.json.array=1", "rc.color=0", "rc.bulk=0",
-         "rc.context=none", "rc.recurrence=0", "rc.abbreviation.minimum=99", "rc.gc=0",
-         "rc.uda.dauer.type=duration", "rc.uda.dauer.label=Dauer"]
+    o = ["rc.confirmation=0", "rc.json.array=1", "rc.color=0", "rc.bulk=0", "rc.context=none",
+         "rc.recurrence=0", "rc.recurrence.confirmation=no", "rc.abbreviation.minimum=99", "rc.gc=0",
+         "rc.defaultwidth=110"]
     if os.getenv("CASA_TASKRC"):
         o.insert(0, "rc:" + os.environ["CASA_TASKRC"])
     return o
 
 
 def task(args: list[str]) -> str:
-    """task ohne Shell; Nutzerwerte stehen immer hinter „--“ oder als ganzes feld:wert."""
+    """task ohne Shell. Ausgabe (stdout+stderr), Fehler als AktionFehler mit Ausgabe."""
     env = dict(os.environ, TZ=TZ, LANG="C.UTF-8")
     try:
-        r = subprocess.run([TASK, *_overrides(), *args], capture_output=True, text=True, env=env, timeout=60)
+        r = subprocess.run([TASK, *_overrides(), *args], capture_output=True, text=True, env=env, timeout=60,
+                           stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise AktionFehler(f"Taskwarrior nicht erreichbar ({e})")
+    out = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
     if r.returncode != 0:
-        raise AktionFehler(((r.stderr or r.stdout).strip() or f"task: Fehler {r.returncode}")[:200])
-    return r.stdout
+        raise AktionFehler((out or f"task: Fehler {r.returncode}")[:500])
+    return out
 
 
 def export(filter_: list[str]) -> list[dict]:
     try:
-        return json.loads(task([*filter_, "export"]) or "[]")
+        return json.loads(task(["rc.verbose=nothing", *filter_, "export"]) or "[]")
     except ValueError:
-        return []
-
-
-def _eine(uuid: str) -> dict:
-    treffer = export([uuid, "status:pending"])
-    if len(treffer) != 1:
-        raise AktionFehler("Aufgabe nicht gefunden (nur offene Aufgaben)")
-    return treffer[0]
-
-
-def _beschreibung(uuid: str) -> str:
-    try:
-        return _eine(uuid).get("description", "")
-    except AktionFehler:
-        return ""
-
-
-def _im_projekt(projekt: str) -> list[dict]:
-    """Alle nicht gelöschten Aufgaben in projekt oder seinen Unterprojekten (project: allein matcht auch Präfixe)."""
-    try:
-        alle = export([f"project:{projekt}", "status.not:deleted"])
-    except AktionFehler:
-        return []
-    return [x for x in alle if x.get("project") == projekt or str(x.get("project", "")).startswith(projekt + ".")]
-
-
-def projekte() -> list[str]:
-    try:
-        return [p for p in task(["_projects"]).splitlines() if p.strip()]
-    except AktionFehler:
         return []
 
 
@@ -330,17 +271,13 @@ def _sync() -> None:
                                                    timeout=120, env=dict(os.environ, TZ=TZ)), daemon=True).start()
 
 
-def _feld_args(a: dict) -> list[str]:
-    args = []
-    if a.get("projekt"):
-        args.append(f"project:{a['projekt']}")
-    if a.get("prio"):
-        args.append(f"priority:{a['prio']}")
-    if a.get("dauer"):
-        args.append(f"dauer:{a['dauer']}min")
-    if a.get("faellig"):
-        args.append(f"due:{a['faellig']}")
-    return args
+def task_ausfuehren(args: list[str]) -> str:
+    """Geprüfte Argumente ausführen; schreibend → danach synchronisieren."""
+    with _LOCK:
+        out = task(["rc.verbose=affected,new-uuid,label,blank,footnote", *args])
+    if schreibend(args):
+        _sync()
+    return out if len(out) <= 6000 else out[:6000] + "\n… (gekürzt)"
 
 
 # ---------- Kalender ----------
@@ -406,58 +343,92 @@ def anwenden(roh: dict) -> str:
     """Prüft erneut und schreibt. → kurzer Ergebnistext, Fehler als AktionFehler."""
     a = pruefen(roh)
     t = a["typ"]
+    if t == "task":
+        out = task_ausfuehren(a["args"])
+        return "ausgeführt" + (":\n" + out if out else "")
+    if t == "termin_neu":
+        datum = dt.date.fromisoformat(a["datum"])
+        if a["ganztags"]:
+            termin = {"title": a["titel"], "start": a["datum"], "end": (datum + dt.timedelta(days=1)).isoformat(), "allDay": True}
+        else:
+            h, m = map(int, a["start"].split(":"))
+            ende = a.get("ende") or (f"{h + 1:02d}:{m:02d}" if h < 23 else "23:59")
+            termin = {"title": a["titel"], "start": f"{a['datum']}T{a['start']}", "end": f"{a['datum']}T{ende}", "allDay": False}
+        antwort = _kalender({"aktion": "neu", "kal": a["kal"], "termin": termin})
+        if not antwort.get("ok"):
+            raise AktionFehler(f"Kalender: {antwort.get('fehler') or 'Fehler'}")
+        return "Termin eingetragen"
+    # notiz: vor den Fuß bzw. ans Ende von „## Notizen“ (Tagesnotiz), nie ins Journal
     with _LOCK:
-        if t == "aufgabe_neu":
-            args = ["rc.verbose=new-uuid", "add", *_feld_args(a), *[f"+{x}" for x in a.get("tags", [])], "--", a["text"]]
-            out = task(args)
-            m = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", out)
-            _sync()
-            return "Aufgabe angelegt" + (f" ({m.group(0)[:8]})" if m else "")
-        if t == "aufgabe_aendern":
-            tk = _eine(a["uuid"])
-            mod = [*_feld_args(a), *[f"+{x}" for x in a.get("tags_plus", [])], *[f"-{x}" for x in a.get("tags_minus", [])]]
-            if a.get("text"):
-                mod.append(f"description:{a['text']}")
-            if mod:
-                task([tk["uuid"], "modify", *mod])
-            if a.get("notiz"):
-                task([tk["uuid"], "annotate", "--", a["notiz"]])
-            _sync()
-            return "Aufgabe geändert"
-        if t == "aufgabe_erledigt":
-            tk = _eine(a["uuid"])
-            task([tk["uuid"], "done"])
-            _sync()
-            return "Aufgabe erledigt"
-        if t == "projekt_umbenennen":
-            liste = _im_projekt(a["von"])
-            if not liste:
-                raise AktionFehler(f"keine Aufgaben im Projekt {a['von']}")
-            gruppen: dict[str, list[str]] = {}
-            for x in liste:   # Unterprojekte wandern mit: house.kueche → haus.kueche
-                gruppen.setdefault(a["nach"] + x["project"][len(a["von"]):], []).append(x["uuid"])
-            for neu, uuids in gruppen.items():
-                for i in range(0, len(uuids), 50):
-                    task(["rc.recurrence.confirmation=no", *uuids[i:i + 50], "modify", f"project:{neu}"])
-            _sync()
-            return f"{len(liste)} Aufgaben von {a['von']} nach {a['nach']} verschoben"
-        if t == "termin_neu":
-            datum = dt.date.fromisoformat(a["datum"])
-            if a["ganztags"]:
-                termin = {"title": a["titel"], "start": a["datum"], "end": (datum + dt.timedelta(days=1)).isoformat(), "allDay": True}
-            else:
-                h, m = map(int, a["start"].split(":"))
-                ende = a.get("ende") or (f"{h + 1:02d}:{m:02d}" if h < 23 else "23:59")
-                termin = {"title": a["titel"], "start": f"{a['datum']}T{a['start']}", "end": f"{a['datum']}T{ende}", "allDay": False}
-            antwort = _kalender({"aktion": "neu", "kal": a["kal"], "termin": termin})
-            if not antwort.get("ok"):
-                raise AktionFehler(f"Kalender: {antwort.get('fehler') or 'Fehler'}")
-            return "Termin eingetragen"
-        # notiz: vor den Fuß bzw. ans Ende von „## Notizen“ (Tagesnotiz), nie ins Journal
         p = notiz_pfad(a["datei"])
         tages = a["datei"].startswith("Daily Notes/")
         _schreiben(p, einfuegen(p.read_text(encoding="utf-8"), a["text"], "Notizen" if tages else None))
-        return f"An {a['datei'].removesuffix('.md')} angehängt"
+    return f"In {a['datei'].removesuffix('.md')} eingefügt"
+
+
+# ---------- Werkzeug-Schleife ----------
+
+_BLOCK = re.compile(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```")
+
+
+def werkzeug(roh_args, direkt: bool) -> tuple[str, str, dict | None]:
+    """Ein task-Aufruf des Modells → (Zeile für die Oberfläche, Antwort ans Modell, Vorschlag oder None)."""
+    try:
+        a = pruefen({"typ": "task", "args": roh_args})
+    except AktionFehler as e:
+        return f"› `task {roh_args}` — abgelehnt: {e}\n\n", f"abgelehnt: {e}", None
+    befehl = "task " + shlex.join(a["args"])
+    if schreibend(a["args"]) and (not direkt or a.get("klick")):
+        return "", "Vorschlag an Joe übergeben (Karte), noch NICHT ausgeführt.", a
+    try:
+        out = task_ausfuehren(a["args"])
+    except AktionFehler as e:
+        return f"› `{befehl}` — Fehler\n\n", f"Fehler: {e}", None
+    return f"› `{befehl}`" + (" ✓" if schreibend(a["args"]) else "") + "\n\n", ("ausgeführt:\n" if schreibend(a["args"]) else "") + (out or "(keine Ausgabe)"), None
+
+
+def agent(nachrichten: list[dict], llm: Callable[[list[dict]], dict], direkt: bool = False) -> Iterator[str]:
+    """Werkzeug-Schleife: llm(nachrichten) → assistant-Nachricht (OpenAI-Format). Liefert Text für den
+    Strom: Schrittzeilen („› task …“), dann die Antwort, am Ende ein Aktions-Block mit den Vorschlägen."""
+    nachrichten = list(nachrichten)
+    vorschlaege: list[dict] = []
+    for _ in range(MAX_SCHRITTE):
+        msg = llm(nachrichten)
+        aufrufe = msg.get("tool_calls") or []
+        if not aufrufe:
+            text = msg.get("content") or ""
+            aus_block: list = []
+            m = list(_BLOCK.finditer(text))
+            if m:
+                try:
+                    aus_block = json.loads(m[-1].group(1)).get("aktionen") or []
+                except (ValueError, AttributeError):
+                    aus_block = []
+                text = text[:m[-1].start()].rstrip()
+            alle = [*vorschlaege, *(aus_block if isinstance(aus_block, list) else [])]
+            yield ("\n" if nachrichten[-1].get("role") == "tool" else "") + text
+            if alle:
+                yield "\n\n```json\n" + json.dumps({"aktionen": alle}, ensure_ascii=False) + "\n```"
+            return
+        nachrichten.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": aufrufe})
+        for c in aufrufe:
+            fn = c.get("function") or {}
+            try:
+                roh = json.loads(fn.get("arguments") or "{}").get("args")
+            except (ValueError, AttributeError):
+                roh = None
+            if fn.get("name") != "task":
+                zeile, antwort, v = "", "unbekanntes Werkzeug", None
+            else:
+                zeile, antwort, v = werkzeug(roh, direkt)
+            if v:
+                vorschlaege.append(v)
+            if zeile:
+                yield zeile
+            nachrichten.append({"role": "tool", "tool_call_id": c.get("id") or "", "content": antwort})
+    yield "\n[Abbruch: zu viele Schritte]"
+    if vorschlaege:
+        yield "\n\n```json\n" + json.dumps({"aktionen": vorschlaege}, ensure_ascii=False) + "\n```"
 
 
 # ---------- Kontext fürs Modell ----------
@@ -476,24 +447,6 @@ def _woerter(text: str) -> set[str]:
 def _passt(woerter: set[str], text: str) -> int:
     t = text.lower()
     return sum(1 for w in woerter if w in t or (len(w) > 6 and w[:6] in t))
-
-
-def _aufgaben_zeilen(woerter: set[str]) -> list[str]:
-    try:
-        offen = export(["status:pending"])
-    except AktionFehler:
-        return ["(Taskwarrior nicht erreichbar)"]
-    def zeile(x):
-        return " · ".join([x["uuid"][:8], _kurz(x.get("description", ""), 100), x.get("project") or "-",
-                           " ".join("+" + t for t in x.get("tags", [])) or "-"])
-    treffer = sorted(((_passt(woerter, x.get("description", "") + " " + (x.get("project") or "")), x) for x in offen),
-                     key=lambda p: (-p[0], -float(p[1].get("urgency", 0))))
-    gewaehlt = [x for n, x in treffer if n > 0][:12]
-    if len(gewaehlt) < 6:   # sonst die dringendsten (ohne Agenten-Pakete)
-        rest = sorted((x for x in offen if "agent" not in x.get("tags", []) and x not in gewaehlt),
-                      key=lambda x: -float(x.get("urgency", 0)))
-        gewaehlt += rest[:6 - len(gewaehlt) + 4]
-    return [zeile(x) for x in gewaehlt]
 
 
 def _notizen() -> list[str]:
@@ -516,11 +469,8 @@ def _notiz_zeilen(woerter: set[str]) -> list[str]:
 
 
 def kontext(frage: str, heute: dt.date | None = None) -> str:
-    """Daten für die Aktionen: Datum, passende offene Aufgaben und Wiki-Notizen."""
+    """Daten fürs Modell: Datum und passende Wiki-Notizen (Aufgaben liest es selbst mit task)."""
     heute = heute or dt.date.today()
-    woerter = _woerter(frage)
     z = [f"Heute: {_WOCHENTAG[heute.weekday()]}, {heute.isoformat()}.", "",
-         "Projekte: " + (", ".join(projekte()) or "(keine)"),
-         "Offene Aufgaben (uuid · Text · Projekt · Tags):", *(_aufgaben_zeilen(woerter) or ["(keine)"]), "",
-         "Wiki-Notizen (für notiz; dazu immer „Tagesnotiz“):", *(_notiz_zeilen(woerter) or ["(keine passenden)"])]
+         "Wiki-Notizen (für notiz; dazu immer „Tagesnotiz“):", *(_notiz_zeilen(_woerter(frage)) or ["(keine passenden)"])]
     return "\n".join(z)

@@ -1,7 +1,7 @@
 """casa: lokales Modell (OpenAI-kompatibel) für Kategorien, Regel-Vorschläge und Chat.
 
-Das Modell bekommt keine Werkzeuge. Es liefert Text oder JSON-Vorschläge, die der
-Server prüft und die erst nach einem Klick in der Oberfläche angewendet werden.
+Kategorien/Regeln: Text oder JSON-Vorschläge, die erst nach einem Klick angewendet werden.
+Assistent mit Aktionen: Werkzeug `task` (Taskwarrior-CLI), Schleife in aktionen.agent().
 """
 import json
 import os
@@ -23,12 +23,14 @@ class KiFehler(Exception):
 
 
 def _anfrage(nachrichten: List[Dict[str, str]], *, max_tokens: int, json_modus: bool,
-             stream: bool) -> Any:
+             stream: bool, werkzeuge: Any = None) -> Any:
     body: Dict[str, Any] = {
         "model": MODELL, "messages": nachrichten, "max_tokens": max_tokens,
         "temperature": 0.2 if not json_modus else 0,
         "chat_template_kwargs": {"enable_thinking": False}, "stream": stream,
     }
+    if werkzeuge:
+        body["tools"] = werkzeuge
     if json_modus:
         body["response_format"] = {"type": "json_object"}
     req = urllib.request.Request(URL + "/chat/completions", data=json.dumps(body).encode(),
@@ -51,6 +53,15 @@ def json_antwort(system: str, nutzer: str, max_tokens: int = 1500) -> Any:
         return json.loads(m.group(0))
     except json.JSONDecodeError as e:
         raise KiFehler(f"Modell lieferte kaputtes JSON: {e}") from e
+
+
+def mit_werkzeugen(nachrichten: List[Dict[str, Any]], werkzeuge: Any, max_tokens: int = 1500) -> Dict[str, Any]:
+    """Eine Runde ohne Strom; → assistant-Nachricht (content und/oder tool_calls)."""
+    try:
+        with _anfrage(nachrichten, max_tokens=max_tokens, json_modus=False, stream=False, werkzeuge=werkzeuge) as r:
+            return json.load(r)["choices"][0]["message"]
+    except (ValueError, KeyError, IndexError, OSError) as e:
+        raise KiFehler(f"Antwort des Modells unlesbar: {e}") from e
 
 
 def chat_stream(nachrichten: List[Dict[str, str]], max_tokens: int = 1500) -> Iterator[str]:

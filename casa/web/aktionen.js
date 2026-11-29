@@ -6,11 +6,11 @@
 (() => {
   const css = `
   .karten { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-  .karte { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--linie); border-radius: 10px; background: var(--papier); font-size: 13px; white-space: normal; }
+  .karte { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--linie); border-radius: 10px; background: var(--papier); font-size: 13px; white-space: normal; }
   .karte span { flex: 1; }
   .karte button { flex: none; padding: 4px 10px; border: 1px solid var(--akzent); border-radius: 8px; background: var(--karte); color: var(--akzent); font: inherit; font-size: 12px; cursor: pointer; }
   .karte.ok { border-color: var(--akzent); }
-  .karte em { flex: none; font-style: normal; font-size: 12px; color: var(--akzent); }
+  .karte em { flex: none; white-space: pre-wrap; max-height: 16em; overflow: auto; font-style: normal; font-size: 12px; color: var(--akzent); }
   .karte.fehler em { color: var(--rot, #b3261e); }`;
   document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
 
@@ -48,7 +48,7 @@
     for (const k of d.karten) {
       const karte = el('div', { class: 'karte' }, el('span', {}, k.text));
       box.append(karte);
-      if (direkt) await anwenden(karte, k.aktion);
+      if (direkt && !k.aktion.klick) await anwenden(karte, k.aktion);
       else karte.append(el('button', { type: 'button', onclick: () => anwenden(karte, k.aktion) }, 'Übernehmen'));
     }
   }

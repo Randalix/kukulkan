@@ -36,12 +36,21 @@ class FakeLLM(BaseHTTPRequestHandler):
         if d.get('stream'):
             self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
             stuecke = ['Fake', '-Antwort', f' (Kontext: {"ja" if "<<<MAIL" in sys_ else "nein"})']
-            if 'Glühbirne' in nutzer and '{"aktionen"' in sys_:   # Assistent-Leiste mit Aktions-Protokoll
-                stuecke = ['Vorschlag: Aufgabe anlegen.', '\n\n```json\n{"aktionen": [{"typ": "aufgabe_neu", "text": "Glühbirne ',
-                           'versetzen", "projekt": "haus", "dauer": 30}, {"typ": "notiz", "datei": "../geheim", "text": "x"}]}\n```']
             for t in stuecke:
                 self.wfile.write(b'data: ' + json.dumps({'choices': [{'delta': {'content': t}}]}).encode() + b'\n\n')
             self.wfile.write(b'data: [DONE]\n\n'); return
+        if d.get('tools'):   # Assistent mit Taskwarrior-Werkzeug (aktionen.agent)
+            letzte = d['messages'][-1]
+            user = [m['content'] for m in d['messages'] if m['role'] == 'user'][-1]
+            if 'Glühbirne' in user and letzte['role'] == 'user':
+                msg = {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'c1', 'type': 'function', 'function': {
+                    'name': 'task', 'arguments': json.dumps({'args': ['add', 'project:haus', '--', 'Glühbirne versetzen']})}}]}
+            elif 'Glühbirne' in user:
+                msg = {'role': 'assistant', 'content': 'Vorschlag: Aufgabe anlegen.\n\n```json\n{"aktionen": [{"typ": "notiz", "datei": "../geheim", "text": "x"}]}\n```'}
+            else:
+                msg = {'role': 'assistant', 'content': f'Fake-Antwort (Kontext: {"ja" if "<<<MAIL" in sys_ else "nein"})'}
+            b = json.dumps({'choices': [{'message': msg}]}).encode()
+            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b); return
         if 'aktuelle Themen' in sys_:
             out = {'themen': [{'name': 'Notmuch-Liste', 'query': 'subject:notmuch'}, {'name': 'Verboten', 'query': 'tag:inbox'},
                               {'name': 'Leer', 'query': 'from:niemand@nirgends.example'}, {'name': 'Kaputt', 'query': 'from:a) or (*'}]}
@@ -327,7 +336,7 @@ try:
         ok('```' not in p.locator('.blase.ki').last.inner_text() and p.locator('#direkt-an').count() == 0 and tw_export() == [],
            'Mail-Assistent: Karte statt JSON-Block, kein Direkt-Schalter, nichts ohne Klick')
         p.locator('.blase.ki').last.locator('.karte button:has-text("Übernehmen")').click()
-        p.locator('.blase.ki .karte.ok:has-text("Aufgabe angelegt")').wait_for(timeout=8000)
+        p.locator('.blase.ki .karte.ok:has-text("Created task")').wait_for(timeout=8000)
         ok(len(tw_export()) == 1, 'Mail-Assistent: Übernehmen legt Aufgabe an')
         if bilder: p.screenshot(path=str(bilder / 'mail-assistent-vorschlag.png'))
         p.evaluate("setModus('uebersicht')"); time.sleep(0.3)   # Tabs gibt es nur in der Übersicht
@@ -633,21 +642,21 @@ try:
         fr.locator('.karte button:has-text("Übernehmen")').wait_for(timeout=15000)
         letzte = fr.locator('.blase.ki').last
         ok('```' not in letzte.inner_text() and '"aktionen"' not in letzte.inner_text(), 'JSON-Block nicht sichtbar')
-        ok('Neue Aufgabe: Glühbirne versetzen (haus · 30 min)' in letzte.inner_text() and 'Verworfen: notiz' in letzte.inner_text(),
+        ok("task add project:haus -- 'Glühbirne versetzen'" in letzte.inner_text() and 'Verworfen: notiz' in letzte.inner_text(),
            f'Karte + verworfene Aktion ({letzte.inner_text()!r})')
         n0 = len(tw_export())
         ok(n0 == 1, 'vor dem Klick nichts eingetragen (nur die Aufgabe aus dem Mail-Test)')
         if bilder: g.screenshot(path=str(bilder / 'garten-assistent-vorschlag.png'))
         letzte.locator('.karte button:has-text("Übernehmen")').click()
-        letzte.locator('.karte.ok:has-text("Aufgabe angelegt")').wait_for(timeout=8000)
+        letzte.locator('.karte.ok:has-text("Created task")').wait_for(timeout=8000)
         t_ = tw_export()
         ok(len(t_) == n0 + 1 and t_[-1]['description'] == 'Glühbirne versetzen' and t_[-1].get('project') == 'haus', f'Übernehmen legt Aufgabe an ({t_})')
         if bilder: g.screenshot(path=str(bilder / 'garten-assistent-uebernommen.png'))
         fr.locator('#direkt-an').check()
         fr.locator('#text').fill('Noch eine Glühbirne'); fr.locator('#text').press('Enter')
-        fr.locator('.karte.ok:has-text("Aufgabe angelegt")').nth(1).wait_for(timeout=15000)
+        fr.locator('.blase.ki:has-text("› task add")').wait_for(timeout=15000)
         n_tw, n_btn = len(tw_export()), fr.locator('.blase.ki').last.locator('.karte button:has-text("Übernehmen")').count()
-        ok(n_tw == n0 + 2 and n_btn == 0, f'Direkt eintragen: ohne Klick angelegt ({n_tw} Aufgaben, {n_btn} Knöpfe)')
+        ok(n_tw == n0 + 2 and n_btn == 0, f'Direkt eintragen: ohne Klick angelegt, Schritt „› task add … ✓“ sichtbar ({n_tw} Aufgaben, {n_btn} Knöpfe)')
         fr.locator('#direkt-an').uncheck()
         fr.locator('#ziel').focus(); time.sleep(0.6); fr.locator('#ziel').select_option('Shopping')
         ok(fr.locator('#direkt').is_hidden(), 'Codeman gewählt: Schalter „Direkt eintragen“ weg')
