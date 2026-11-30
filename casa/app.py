@@ -422,13 +422,15 @@ def create_app():
             if seite.get("auswahl"):
                 kontext += "\nMarkiert: " + str(seite["auswahl"])[:4000]
             kontext += "\n\n" + str(seite.get("text") or "")[:16000]
-        system = ("Du bist Joes Mail-Assistent in seinem Webmailer. Antworte knapp auf Deutsch. "
-                  "Du kannst nichts senden, löschen oder taggen; für Kategorien und Regeln gibt es "
-                  "Knöpfe in der Oberfläche. " + ki.UNTRUSTED)
+        mit_aktionen = d.get("aktionen") is True
+        # mit Werkzeugen darf er taggen und filtern; „kannst nicht taggen“ widerspräche dem Protokoll
+        kann = ("Du kannst nichts senden. Taggen und Filter laufen über deine Werkzeuge. " if mit_aktionen else
+                "Du kannst nichts senden, löschen oder taggen; für Kategorien und Regeln gibt es "
+                "Knöpfe in der Oberfläche. ")
+        system = "Du bist Joes Mail-Assistent in seinem Webmailer. Antworte knapp auf Deutsch. " + kann + ki.UNTRUSTED
         if kontext and seite and not d.get("thread"):
             system = ("Du bist Joes Assistent in seinen eigenen Web-Apps (Startseite, Kalender, Garten, …). "
                       "Antworte knapp auf Deutsch. " + ki.UNTRUSTED)
-        mit_aktionen = d.get("aktionen") is True
         direkt = mit_aktionen and d.get("direkt") is True and not d.get("thread")   # Mails nie direkt
         if mit_aktionen:                                   # Taskwarrior-Werkzeug + Aktionen (Karten)
             system += ("\n\n" + aktionen.PROTOKOLL + "\n\n" + aktionen.kontext(verlauf[-1]["content"]))

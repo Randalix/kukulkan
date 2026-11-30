@@ -134,6 +134,14 @@ ok("abgelehnt" in gesehen[3][-1]["content"] and "abgelehnt" in txt, "rc-Override
 llm, _ = fake([ruf("list")] * 20)
 ok("zu viele Schritte" in "".join(A.agent([{"role": "user", "content": "u"}], llm)), f"Abbruch nach {A.MAX_SCHRITTE} Schritten")
 
+def wirft_beim_anwenden(a, enthaelt):
+    try:
+        A.anwenden(a)
+    except A.AktionFehler as e:
+        return enthaelt in str(e)
+    return False
+
+
 print("notmuch und Filter")
 ok(A.pruefen({"typ": "notmuch", "args": "notmuch count from:news@laden.example"})["args"] == ["count", "from:news@laden.example"], "notmuch-Args, führendes notmuch fällt weg")
 ok(all(wirft({"typ": "notmuch", "args": x}) for x in [["new"], ["config", "set", "x", "y"], ["insert"], ["reindex", "*"],
@@ -182,12 +190,43 @@ regeln.filter_entfernen(regeln.regeln()[0]["id"])
 llm, gesehen = fake([{"role": "assistant", "content": "", "tool_calls": [
                         {"id": "n1", "type": "function", "function": {"name": "notmuch", "arguments": json.dumps({"args": ["count", "tag:inbox"]})}},
                         {"id": "n2", "type": "function", "function": {"name": "filter", "arguments": json.dumps({"aktion": "hinzufuegen", "zeile": zeile, "name": "L"})}},
-                        {"id": "n3", "type": "function", "function": {"name": "notmuch", "arguments": json.dumps({"args": ["tag", "+spam", "--", "*"]})}}]},
+                        {"id": "n3", "type": "function", "function": {"name": "notmuch", "arguments": json.dumps({"args": ["tag", "+spam", "-inbox", "--", "*"]})}}]},
                      {"role": "assistant", "content": "Vorschlag: Filter."}])
 txt = "".join(A.agent([{"role": "user", "content": "u"}], llm, direkt=False))
 blk = json.loads(txt.split("```json")[1].split("```")[0])["aktionen"]
 ok("› `notmuch count tag:inbox`" in txt and [b["typ"] for b in blk] == ["filter", "notmuch"] and regeln.regeln() == [],
    f"Schleife: count läuft, Filter und tag als Karten, nichts geschrieben ({blk})")
+
+print("Spam-Regeln")
+for i_, betreff in ((11, "[SPAM] Gewinn"), (12, "Re: [SPAM] Start bei uns"), (13, "Frage zum Spam-Filter")):
+    (mails / "INBOX" / "new" / f"17000000{i_}.m{i_}.test").write_text(
+        f"From: x{i_}@werbung.example\nTo: joe@example.org\nSubject: {betreff}\nMessage-ID: <m{i_}@test>\n\nx\n")
+subprocess.run(["notmuch", "new", "--quiet"], check=True)
+SP = 'subject:"/^\\[SPAM\\]/"'
+voll = lambda q: f"tag:new and not tag:geregelt and ({q})"
+ok(wirft({"typ": "filter", "aktion": "hinzufuegen", "zeile": f"+spam -- {voll(SP)}"}, "-inbox")
+   and wirft({"typ": "notmuch", "args": ["tag", "+spam", "--", "from:x11@werbung.example"]}, "-inbox"),
+   "+spam ohne -inbox abgelehnt (Filter und tag)")
+ok(all(wirft({"typ": "filter", "aktion": "hinzufuegen", "zeile": f"+spam -inbox -- {voll(q)}"}, "Klammern")
+       for q in ('subject:"[SPAM]"', 'subject:[SPAM]', 'from:a@b.de or Subject:("[SPAM]")'))
+   and wirft({"typ": "notmuch", "args": ["tag", "+spam", "-inbox", "--", 'subject:"[SPAM]"']}, "Klammern"),
+   "subject:[…] ohne Muster abgelehnt")
+sf = A.pruefen({"typ": "filter", "aktion": "hinzufuegen", "zeile": f"+spam -inbox -- {voll(SP)}", "name": "SPAM-Markierung"})
+A.anwenden(sf)
+ok("SPAM-Markierung" in A.kontext("spam") and sf["zeile"] in A.kontext("spam"), "vorhandene Filter stehen im Kontext")
+subprocess.run(["notmuch", "tag", "--batch", f"--input={regeln.FILTER}"], check=True)
+tags_ = lambda m: subprocess.run(["notmuch", "search", "--exclude=false", "--output=tags", f"id:{m}@test"],
+                                 capture_output=True, text=True).stdout.split()
+ok("spam" in tags_("m11") and "inbox" not in tags_("m11")
+   and all("inbox" in tags_(m) and "spam" not in tags_(m) for m in ("m12", "m13")),
+   "Muster trifft nur [SPAM] am Betreffanfang, Antwort und Wort „Spam“ bleiben")
+regeln.filter_entfernen(sf["zeile"])
+import spamordner
+alt_max, spamordner.MAX = spamordner.MAX, 1
+ok(wirft_beim_anwenden({"typ": "notmuch", "args": ["tag", "+spam", "-inbox", "--", "from:news@laden.example"]}, "auf einmal"),
+   "mehr als die Verschiebe-Grenze auf einmal als Spam abgelehnt")
+spamordner.MAX = alt_max
+ok("-inbox" in A.PROTOKOLL and 'subject:"/^\\[SPAM\\]/"' in A.PROTOKOLL, "Anleitung nennt -inbox und das exakte Muster")
 
 print("anwenden: Kalender, Notiz")
 A.anwenden({"typ": "termin_neu", "titel": "Elektriker", "datum": "2026-12-04", "start": "9:30", "kal": "shared"})

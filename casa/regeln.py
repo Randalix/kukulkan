@@ -268,6 +268,18 @@ def pruefe_query(db: notmuch2.Database, query: str) -> int:
         raise RegelFehler(f"Suche ungültig: {e}") from e
 
 
+_KLAMMER_BETREFF = re.compile(r'subject:\s*\(?\s*"?\s*\[', re.I)
+
+
+def pruefe_spamregel(plus: List[str], minus: List[str], query: str) -> None:
+    """Leitplanken gegen zwei Fehler, die still das Falsche tun (Plan „[SPAM]-Mails aus dem Posteingang“)."""
+    if "spam" in plus and "inbox" not in minus:
+        raise RegelFehler("Spam bleibt ohne -inbox im Posteingang: +spam -inbox")
+    if _KLAMMER_BETREFF.search(query):
+        raise RegelFehler('notmuch ignoriert eckige Klammern (trifft jedes Wort im Betreff). '
+                          'Betreff-Anfang exakt als Muster: subject:"/^\\[SPAM\\]/"')
+
+
 def normalisiere(db: notmuch2.Database, roh: Dict[str, Any]) -> Dict[str, Any]:
     plus, minus = pruefe_tags(roh.get("plus", [])), pruefe_tags(roh.get("minus", []))
     if "unread" in plus or "inbox" in plus:
@@ -277,6 +289,7 @@ def normalisiere(db: notmuch2.Database, roh: Dict[str, Any]) -> Dict[str, Any]:
     if set(plus) & set(minus):
         raise RegelFehler("Tag zugleich hinzufügen und entfernen")
     query = (roh.get("query") or "").strip()
+    pruefe_spamregel(plus, minus, query)
     treffer = pruefe_query(db, query)
     name = re.sub(r"\s+", " ", str(roh.get("name") or query))[:60]
     return {"name": name, "query": query, "plus": plus, "minus": minus,
