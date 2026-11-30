@@ -196,6 +196,9 @@
   .kvor { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none;
     background: var(--karte); border: 1px solid var(--linie); border-radius: 10px; box-shadow: 0 8px 24px var(--schatten, rgba(0,0,0,.12)); max-height: 320px; overflow: auto; }
   .kvor[hidden] { display: none; }
+  .ki-karte .kvor { max-height: 220px; }
+  .ki-karte .kvor li { flex-wrap: wrap; row-gap: 0; }
+  .ki-karte .kvor li b { max-width: 100%; }
   .kvor li { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; border-radius: 8px; cursor: pointer; color: var(--text); font-size: 14px; min-width: 0; }
   .kvor li b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 55%; }
   .kvor li small { color: var(--leise); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -1106,6 +1109,90 @@ function kontaktFeld(feld, wert) {
   });
   return el('span', { class: 'kfeld' }, inp, ul);
 }
+/* Vorschlagsliste unter einem Eingabefeld (Regel-Vorschlag). quelle() → { liste: [{haupt, neben, nimm}], vorwahl }
+   nimm() schreibt ins Feld; ohne Vorwahl gehen Tab und Enter nicht in die Liste. */
+let vorschlagNr = 0;
+function vorschlagFeld(inp, quelle) {
+  const id = 'vfeld-' + ++vorschlagNr;
+  const ul = el('ul', { class: 'kvor', id, role: 'listbox', hidden: true, onmousedown: e => e.preventDefault() });
+  Object.entries({ autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id }).forEach(a => inp.setAttribute(...a));
+  let liste = [], wahl = -1, uhr = null, nr = 0;
+  const zu = () => { ul.hidden = true; inp.setAttribute('aria-expanded', 'false'); liste = []; wahl = -1; };
+  const markiere = i => { wahl = i; [...ul.children].forEach((li, j) => li.setAttribute('aria-selected', j === i)); ul.children[i]?.scrollIntoView({ block: 'nearest' }); };
+  // nach der Wahl bleibt die Liste zu (sie würde „Speichern“ verdecken); Tippen oder Antippen öffnet sie wieder
+  const nimm = v => { v.nimm(); inp.focus(); inp.dispatchEvent(new Event('input', { bubbles: true })); clearTimeout(uhr); nr++; zu(); };
+  async function hole() {
+    const meins = ++nr;
+    let r; try { r = await quelle(); } catch { return zu(); }
+    if (meins !== nr || document.activeElement !== inp) return;
+    if (!r?.liste.length) return zu();
+    liste = r.liste;
+    ul.replaceChildren(...liste.map((v, i) => el('li', { role: 'option', 'aria-selected': 'false', title: v.haupt,
+      onclick: e => { e.preventDefault(); nimm(v); }, onmousemove: () => wahl !== i && markiere(i) },
+      el('b', {}, v.haupt), v.neben ? el('small', {}, v.neben) : null)));
+    ul.hidden = false; inp.setAttribute('aria-expanded', 'true'); ul.scrollTop = 0; wahl = -1; if (r.vorwahl) markiere(0); ul.scrollIntoView({ block: 'nearest' });
+  }
+  const bald = () => { clearTimeout(uhr); uhr = setTimeout(hole, 80); };
+  inp.addEventListener('input', bald);
+  inp.addEventListener('focus', bald);
+  inp.addEventListener('click', bald);
+  inp.addEventListener('blur', () => { clearTimeout(uhr); nr++; zu(); });
+  inp.addEventListener('keydown', e => {
+    if (ul.hidden) { if (e.key === 'ArrowDown') { e.preventDefault(); hole(); } return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); markiere(wahl < 0 ? (e.key === 'ArrowDown' ? 0 : liste.length - 1) : (wahl + (e.key === 'ArrowDown' ? 1 : -1) + liste.length) % liste.length); }
+    else if ((e.key === 'Enter' || e.key === 'Tab') && liste[wahl]) { e.preventDefault(); nimm(liste[wahl]); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); zu(); }
+  });
+  return el('span', { class: 'kfeld' }, inp, ul);
+}
+const tagInfo = t => [t.name, `${t.n} ${t.n === 1 ? 'Mail' : 'Mails'}`].filter(Boolean).join(' · ');
+// passt das Getippte zum Tag oder zum Kategorienamen („rech“ → invoice · Rechnung)? Anfang vor Mitte
+const tagTreffer = (tags, w) => !w ? tags : tags.map(t => {
+  const texte = [t.tag, t.name.toLowerCase()].filter(Boolean);
+  return { t, r: texte.some(x => x === w) ? 0 : texte.some(x => x.startsWith(w)) ? 1 : texte.some(x => x.includes(w) || (x.length > 3 && w.includes(x))) ? 2 : abstand(t.tag, w) <= (w.length > 5 ? 2 : 1) && w.length > 2 ? 3 : 9 };
+}).filter(x => x.r < 9).sort((a, b) => a.r - b.r).map(x => x.t);
+function abstand(a, b) {   // Levenshtein, für Tippfehler
+  let z = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) { const n = [i]; for (let j = 1; j <= b.length; j++) n[j] = Math.min(n[j - 1] + 1, z[j] + 1, z[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); z = n; }
+  return z[b.length];
+}
+// Tag-Feld (durch Leerzeichen getrennt): vorhandene Tags ab Fokus sichtbar, Neues ausdrücklich als neu
+function tagVorschlaege(inp, tags, minus) {
+  return async () => {
+    const alle = [...(minus ? [{ tag: 'inbox', name: 'Posteingang', n: null }, { tag: 'unread', name: 'ungelesen', n: null }] : []), ...await tags];
+    const pos = inp.selectionStart ?? inp.value.length;
+    const start = inp.value.slice(0, pos).search(/[^\s,]*$/), ende = pos + inp.value.slice(pos).match(/^[^\s,]*/)[0].length;
+    const w = inp.value.slice(start, ende).toLowerCase(), schon = (inp.value.slice(0, start) + ' ' + inp.value.slice(ende)).toLowerCase().split(/[\s,]+/);
+    const setze = tag => () => { const davor = inp.value.slice(0, start), danach = inp.value.slice(ende).replace(/^[\s,]+/, ''); inp.value = davor + tag + ' ' + danach; const c = (davor + tag + ' ').length; inp.setSelectionRange(c, c); };
+    const fertig = alle.some(t => t.tag === w);   // Feld nennt schon einen Tag: alle übrigen zeigen, Wahl hängt an
+    const haenge = tag => () => { const davor = inp.value.slice(0, ende) + ' ' + tag + ' '; inp.value = davor + inp.value.slice(ende).replace(/^[\s,]+/, ''); inp.setSelectionRange(davor.length, davor.length); };
+    const treffer = tagTreffer(alle.filter(t => t.tag !== w && !schon.includes(t.tag)), fertig ? '' : w);
+    const liste = treffer.map(t => ({ haupt: t.tag, neben: t.n === null ? t.name : tagInfo(t), nimm: (fertig ? haenge : setze)(t.tag) }));
+    if (w && !fertig) liste.push({ haupt: w, neben: 'neu anlegen', nimm: setze(w) });
+    // vorausgewählt nur, was wie getippt beginnt; bloß Ähnliches ersetzt das Wort nie per Tab
+    return { liste, vorwahl: !fertig && !!w && !!treffer[0] && [treffer[0].tag, treffer[0].name.toLowerCase()].some(x => x.startsWith(w)) };
+  };
+}
+// Suchfeld: ergänzt tag:, from: und to: an der Schreibmarke
+function sucheVorschlaege(inp, tags) {
+  return async () => {
+    const pos = inp.selectionStart ?? inp.value.length, m = inp.value.slice(0, pos).match(/(?:^|[\s(])(tag|from|to):"?([^\s()"]*)$/i);
+    if (!m) return { liste: [] };
+    const art = m[1].toLowerCase(), w = m[2].toLowerCase(), start = pos - m[0].length + m[0].toLowerCase().lastIndexOf(art + ':') + art.length + 1;
+    const ende = pos + inp.value.slice(pos).match(/^[^\s()]*/)[0].length;
+    const setze = wert => () => { inp.value = inp.value.slice(0, start) + wert + inp.value.slice(ende); const c = start + wert.length; inp.setSelectionRange(c, c); };
+    if (art === 'tag') {
+      const alle = [{ tag: 'inbox', name: 'Posteingang', n: null }, { tag: 'unread', name: 'ungelesen', n: null }, ...await tags];
+      if (alle.some(t => t.tag === w)) return { liste: [] };
+      return { liste: tagTreffer(alle, w).map(t => ({ haupt: t.tag, neben: t.n === null ? t.name : tagInfo(t), nimm: setze(t.tag) })), vorwahl: !!w };
+    }
+    if (w.length < 2) return { liste: [] };
+    const r = await api('/casa/api/kontakte?q=' + encodeURIComponent(w));
+    if (r.some(k => k.adresse.toLowerCase() === w)) return { liste: [] };
+    // nie vorausgewählt: from:domain.de ist gültig und darf per Tab nicht zu einer einzelnen Adresse werden
+    return { liste: r.map(k => ({ haupt: k.adresse, neben: k.name, nimm: setze(k.adresse) })), vorwahl: false };
+  };
+}
 /* Antwort-Blase: Entwurf je Unterhaltung (im Speicher), Strg+Enter sendet, Esc klappt zu */
 const entwuerfe = new Map();
 // Antwort-Ziel: bei eigener (gesendeter) Mail deren Empfänger, sonst Reply-To bzw. Absender
@@ -1351,7 +1438,14 @@ function regelKarte(r) {
   const q = el('input', { type: 'text', value: r.query, 'aria-label': 'notmuch-Suche' });
   const plus = el('input', { type: 'text', value: r.plus.join(' '), 'aria-label': 'Tags hinzufügen' });
   const minus = el('input', { type: 'text', value: r.minus.join(' '), 'aria-label': 'Tags entfernen' });
-  const info = el('div', { class: 'leise' });
+  const info = el('div', { class: 'leise' }), neuInfo = el('div', { class: 'leise neu-tags', hidden: true });
+  const tags = api('/casa/api/tags');
+  async function zeigeNeue() {   // Hinweis, bevor ein zweiter Tag für dasselbe entsteht
+    const alle = await tags.catch(() => null); if (!alle) return;
+    const neue = daten().plus.map(t => t.toLowerCase()).filter(t => t !== 'inbox' && t !== 'unread' && !alle.some(x => x.tag === t));
+    neuInfo.hidden = !neue.length;
+    neuInfo.textContent = neue.map(t => { const a = tagTreffer(alle, t).slice(0, 3); return `Neuer Tag „${t}“` + (a.length ? ` · ähnlich vorhanden: ${a.map(x => x.name ? `${x.tag} (${x.name})` : x.tag).join(', ')}` : ''); }).join(' · ');
+  }
   const anw = el('input', { type: 'checkbox', checked: true });
   const anwText = el('span');
   const speichern = el('button', { class: 'knopf primaer', type: 'button' }, 'Speichern');
@@ -1363,7 +1457,7 @@ function regelKarte(r) {
   }
   let timer;
   for (const f of [q, plus, minus]) f.addEventListener('input', () => {
-    speichern.disabled = true; clearTimeout(timer);
+    speichern.disabled = true; clearTimeout(timer); zeigeNeue();
     timer = setTimeout(async () => { try { zeige(await post('/casa/api/regel/pruefen', daten())); } catch (e) { info.textContent = '⚠ ' + e.message; } }, 500);
   });
   speichern.addEventListener('click', async () => {
@@ -1378,11 +1472,12 @@ function regelKarte(r) {
   const karte = zeigeKi(el('div', { class: 'ki-karte', id: 'karte-regel' }, el('h3', {}, 'Regel-Vorschlag'),
     r.erklaerung ? el('div', {}, r.erklaerung) : null,
     el('label', {}, el('span', { class: 'leise' }, 'Name'), name_),
-    el('label', {}, el('span', { class: 'leise' }, 'Wenn (notmuch-Suche)'), q),
-    el('div', { class: 'reihe' }, el('label', {}, el('span', { class: 'leise' }, '+ Tags '), plus), el('label', {}, el('span', { class: 'leise' }, '− Tags (inbox = archivieren) '), minus)),
-    info, el('div', { class: 'reihe' }, el('label', { class: 'haken' }, anw, anwText)),
+    el('label', {}, el('span', { class: 'leise' }, 'Wenn (notmuch-Suche)'), vorschlagFeld(q, sucheVorschlaege(q, tags))),
+    el('div', { class: 'reihe' }, el('label', {}, el('span', { class: 'leise' }, '+ Tags '), vorschlagFeld(plus, tagVorschlaege(plus, tags, false))), el('label', {}, el('span', { class: 'leise' }, '− Tags (inbox = archivieren) '), vorschlagFeld(minus, tagVorschlaege(minus, tags, true)))),
+    neuInfo, info, el('div', { class: 'reihe' }, el('label', { class: 'haken' }, anw, anwText)),
     el('div', { class: 'reihe' }, speichern, el('button', { class: 'knopf', type: 'button', onclick: () => karte.remove() }, 'Verwerfen'))));
   zeige(r);
+  zeigeNeue();
 }
 function regelListe() {
   kiOeffnen();

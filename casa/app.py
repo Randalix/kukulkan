@@ -156,6 +156,10 @@ def create_app():
             return jsonify({"fehler": str(e)}), 400
         return jsonify(an)
 
+    @app.route("/casa/api/tags")
+    def tags_vorhanden():
+        return jsonify(regeln.tag_liste(kukulkan.get_db()))
+
     @app.route("/casa/api/meta")
     def meta():
         db = kukulkan.get_db()

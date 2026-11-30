@@ -244,6 +244,16 @@ def pruefe_tags(tags: Iterable[str]) -> List[str]:
     return sorted(set(aus))
 
 
+def tag_liste(db: notmuch2.Database) -> List[Dict[str, Any]]:
+    """Vorhandene Tags für die Vorschläge im Regel-Vorschlag (immer frisch, damit nichts doppelt entsteht):
+    in Mails benutzte, die der Kategorien und die der Filter; mit Anzahl und Kategoriename."""
+    namen = {k["tag"]: k["name"] for k in kategorien()}
+    alle = set(db.tags) | set(namen) | {t for r in regeln() for t in r["plus"] + r["minus"]}
+    aus = [{"tag": t, "n": db.count_messages('tag:"' + t.replace('"', '""') + '"', exclude_tags=[]),
+            "name": namen.get(t, "")} for t in alle - GESCHUETZT - {"inbox", "unread"}]
+    return sorted(aus, key=lambda x: (-x["n"], x["tag"]))
+
+
 def pruefe_query(db: notmuch2.Database, query: str) -> int:
     q = (query or "").strip()
     if not q or "\n" in q or "\r" in q or len(q) > 500:
