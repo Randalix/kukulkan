@@ -1216,9 +1216,9 @@ function linkOeffnen(u) {
   oeffne(tid);
 }
 
-/* Aktualisieren bei aktiver Nutzung (Tab sichtbar + Fokus): alle 20 s Stempel prüfen, Server holt ≤ 1×/min ab.
+/* Aktualisieren bei aktiver Nutzung (Tab sichtbar + Fokus): alle 5 s Stempel prüfen, Server holt ≤ 1×/min ab.
    Neu geladen wird nur, wenn nichts verloren geht (keine Auswahl, kein Entwurf, kein angefangener Text); sonst später. */
-const STAND_TAKT = window.casaStandTakt ?? 20000;   // Tests: casaStandTakt = 0 schaltet ab
+const STAND_TAKT = window.casaStandTakt ?? 5000;    // Tests: casaStandTakt = 0 schaltet ab
 let standAlt = null, standNachholen = false, standLaeuft = false;
 const appAktiv = () => document.visibilityState === 'visible' && document.hasFocus();
 function standStoertNicht() {

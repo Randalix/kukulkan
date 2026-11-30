@@ -1,0 +1,17 @@
+# casa: Schnellspur für neue Mail (IMAP IDLE → mbsync --pull-new INBOX → notmuch new).
+# Installieren: ln -sf /mnt/raid1/mail_web/casa/deploy/casa-idle.service ~/.config/systemd/user/
+#               systemctl --user enable --now casa-idle.service
+[Unit]
+Description=Mail-App: neue Mail sofort holen (IMAP IDLE)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/mnt/raid1/mail_web/casa
+ExecStart=/mnt/raid1/mail_web/.venv/bin/python -u idle.py
+Restart=always
+RestartSec=15
+# Vom post-new-Hook im Hintergrund gestartete Benachrichtigungen beim Neustart nicht abwürgen
+KillMode=process
+
+[Install]
+WantedBy=default.target
