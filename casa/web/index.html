@@ -67,6 +67,8 @@
   #kategorien { display: flex; flex: none; margin: 0 14px 10px; padding: 0; overflow: hidden; overflow-x: auto; scrollbar-width: none; }
   #kategorien .kat { flex: 1 1 0; min-width: 130px; display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 56px; padding: 6px 16px; border: 0; background: none; border-radius: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
   #kategorien .kat:hover { background: var(--rand); }
+  #kategorien .kat.ordner { flex: 0 0 auto; min-width: 0; }
+  #kategorien .ordner + .kat:not(.ordner) { border-left: 1px solid var(--linie); }
   #kategorien .kat[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--akzent); color: var(--akzent); }
   #kategorien .kat-kopf { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; }
   #kategorien .kat.hat-neue .kat-kopf { font-weight: 600; }
@@ -158,6 +160,7 @@
   .msg .datum { flex: none; color: var(--leise); font-size: 12px; }
   .msg .inhalt { padding: 0 14px 14px; border-top: 1px solid var(--rand); }
   .text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; margin: 12px 0 0; }
+  .text a { color: var(--akzent); text-decoration: underline; }
   .text details { color: var(--leise); margin: 6px 0; }
   .text details summary { cursor: pointer; font-size: 13px; }
   .htmlrahmen { width: 100%; height: 60vh; border: 0; margin-top: 12px; background: #fff; border-radius: 8px; } /* casa-lint: ok — HTML-Mails sind für weißen Grund gebaut */
@@ -567,7 +570,10 @@ async function ladeMeta() {
       s.name, s.anzahl ? el('span', { class: 'n' }, s.anzahl) : null));
     $('#ki-modell').textContent = 'lokal · ' + (m.modell || '').replace(/-dense$/, '');
     // Tab-Leiste wie Gmail: „N neu“ + neueste Mail nur, wenn seit dem letzten Öffnen etwas kam
-    $('#kategorien').replaceChildren(...m.kategorien.map(k => { const z = k.neu ? k.neueste : null;
+    const ordner = [['Eingang', m.suchen[0]], ['Gesendet', m.suchen.find(s => s.name === 'Gesendet')]].map(([titel, s]) =>
+      el('button', { class: 'kat ordner', type: 'button', 'data-query': s.query, 'aria-pressed': s.query === zustand.query, onclick: () => suche(s.query) },
+        el('span', { class: 'kat-kopf' }, titel)));
+    $('#kategorien').replaceChildren(...ordner, ...m.kategorien.map(k => { const z = k.neu ? k.neueste : null;
       return el('button', { class: 'kat' + (k.neu ? ' hat-neue' : ''), 'data-tag': k.tag, type: 'button', 'data-query': k.query, 'aria-pressed': k.query === zustand.query, onclick: () => suche(k.query),
         title: k.hilfe + (z ? `\nNeueste: ${voll(z.from)} – ${z.subject} (${wann(z.date)})` : '') },
         el('span', { class: 'kat-kopf' }, k.name, k.neu ? el('span', { class: 'neu-n' }, `${k.neu} neu`) : null),
@@ -638,8 +644,10 @@ async function suche(q, still = false) {
   const ul = $('#threads');
   if (!still) ul.replaceChildren(el('li', { class: 'leer' }, 'Lade …'));
   try {
-    const r = await api('/api/query/?query=' + encodeURIComponent(q));
+    const [r, an] = await Promise.all([api('/api/query/?query=' + encodeURIComponent(q)),
+      /(^|[\s(])tag:sent\b/.test(q) ? api('/casa/api/empfaenger?query=' + encodeURIComponent(q)).catch(() => ({})) : {}]);
     zustand.threads = r.flat(Infinity);          // Gruppen (grp:) flach zeigen
+    for (const t of zustand.threads) if (an[t.thread_id]?.length) t.an = an[t.thread_id];
     zustand.gezeigt = 0; ul.replaceChildren();
     if (!zustand.threads.length) { ul.append(el('li', { class: 'leer' }, 'Keine Treffer.')); return; }
     do zeigeMehr(); while (still && zustand.gezeigt < vorher && zustand.gezeigt < zustand.threads.length);
@@ -673,7 +681,7 @@ function threadZeile(t) {
       if (schmal.matches && zustand.auswahl.size) { waehle(tid, !zustand.auswahl.has(tid)); return; }
       oeffne(tid);
     } },
-      el('span', { class: 'wer' }, t.authors.map(name).filter(Boolean).slice(0, 3).join(', ') || '—'),
+      el('span', { class: 'wer' }, t.an ? 'An: ' + t.an.map(name).join(', ') : t.authors.map(name).filter(Boolean).slice(0, 3).join(', ') || '—'),
       el('span', { class: 'betreff' }, t.subject),
       el('span', { class: 'z3' },
         t.total_messages > 1 ? el('span', { class: 'pill anz' }, t.total_messages) : null,
@@ -713,7 +721,7 @@ async function vorschauZeigen(tid, bewusst = true) {
     el('div', { class: 'vkopf', title: 'Ganzen Verlauf öffnen', onclick: () => oeffne(tid) }, el('h3', {}, m.subject || '(kein Betreff)'),
       el('small', {}, [voll(m.from), isNaN(datum) ? m.date : datum.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }),
         liste.length > 1 ? `${liste.length} Nachrichten` : null].filter(Boolean).join(' · '))),
-    el('div', { class: 'vinhalt' }, m.body['text/html'] ? htmlRahmen(m.notmuch_id) : el('div', { class: 'text' }, m.body['text/plain'] || '')));
+    el('div', { class: 'vinhalt' }, m.body['text/html'] ? htmlRahmen(m.notmuch_id) : verlinke(el('div', { class: 'text' }, m.body['text/plain'] || ''))));
   if (bewusst) gelesenNach(tid);
 }
 function gelesenNach(tid) {
@@ -961,6 +969,29 @@ async function oeffneJetzt(tid, push = true) {
     $('#spam-knopf').dataset.aktion = istSpam ? 'kein_spam' : 'spam';
   } catch (e) { box.replaceChildren(el('div', { class: 'fehler' }, 'Konnte nicht laden: ' + e.message)); }
 }
+/* Nackte http(s)-/www-Adressen in allen Textknoten unter `wurzel` zu Links machen; vorhandene Links öffnen im neuen Tab.
+   Muss in sich geschlossen bleiben: htmlRahmen schickt den Quelltext zusätzlich ins Sandbox-Iframe. */
+function verlinke(wurzel) {
+  const doc = wurzel.ownerDocument, muster = /\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi, knoten = [];
+  const lauf = doc.createTreeWalker(wurzel, 4);   // 4 = nur Textknoten
+  while (lauf.nextNode()) { const n = lauf.currentNode; if (!n.parentElement?.closest('a,script,style,textarea') && n.data.search(muster) >= 0) knoten.push(n); }
+  for (const n of knoten) {
+    const text = n.data, teile = doc.createDocumentFragment(); let ab = 0;
+    for (const m of text.matchAll(muster)) {
+      let u = m[0];
+      for (;;) {   // Satzzeichen und überzählige Klammern am Ende gehören nicht zur Adresse
+        const z = u.slice(-1), auf = { ')': '(', ']': '[', '}': '{' }[z];
+        if ('.,;:!?*…»“”’'.includes(z) || (auf && u.split(z).length > u.split(auf).length)) u = u.slice(0, -1); else break;
+      }
+      if (/^(https?:\/\/|www\.)$/i.test(u)) continue;
+      const a = doc.createElement('a'); a.textContent = u; a.href = /^www\./i.test(u) ? 'https://' + u : u;
+      teile.append(text.slice(ab, m.index), a); ab = m.index + u.length;
+    }
+    teile.append(text.slice(ab)); n.replaceWith(teile);
+  }
+  for (const a of wurzel.querySelectorAll('a[href]')) if (!a.getAttribute('href').startsWith('#')) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+  return wurzel;
+}
 function textMitZitaten(t) {
   // Zitatblöcke (Zeilen mit ">") einklappen, Rest als Text.
   const frag = el('div', { class: 'text' }), zeilen = (t || '').replace(/\r/g, '').split('\n');
@@ -969,7 +1000,7 @@ function textMitZitaten(t) {
   const flushZitat = () => { if (zitat.length) { frag.append(el('details', {}, el('summary', {}, `Zitat (${zitat.length} Zeilen)`), zitat.join('\n'))); zitat = []; } };
   for (const z of zeilen) { if (/^\s*>/.test(z)) { flushText(); zitat.push(z); } else { flushZitat(); puffer.push(z); } }
   flushZitat(); flushText();
-  return frag;
+  return verlinke(frag);
 }
 function htmlRahmen(mid) {
   // Mail-HTML im Sandbox-Iframe: eigener (opaker) Ursprung. Bilder, CSS und Schriften von außen
@@ -982,7 +1013,7 @@ function htmlRahmen(mid) {
   new MutationObserver((_, o) => { if (!f.isConnected) { removeEventListener('message', hoehe); o.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
   ladeHtml(mid).then(html => {
     const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline' https: http:; font-src data: https: http:; img-src data: https: http:`;
-    const melder = `<script nonce="${nonce}">(()=>{const m=()=>parent.postMessage({casaHoehe:Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height,document.body?document.body.scrollHeight+16:0))},'*');new ResizeObserver(m).observe(document.documentElement);addEventListener('load',m);m();})()<\/script>`;
+    const melder = `<script nonce="${nonce}">(()=>{(${verlinke})(document.body);const m=()=>parent.postMessage({casaHoehe:Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height,document.body?document.body.scrollHeight+16:0))},'*');new ResizeObserver(m).observe(document.documentElement);addEventListener('load',m);m();})()<\/script>`;
     f.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>html,body{overflow-y:hidden}body{margin:8px;font:15px/1.45 system-ui,sans-serif;color:#222;overflow-wrap:break-word}img{max-width:100%;height:auto}table{max-width:100%}</style>` + html + melder;  // casa-lint: ok — fremdes Mail-HTML im iframe, ohne Zugriff auf die casa-Tokens
   }).catch(e => { f.replaceWith(el('div', { class: 'fehler' }, 'HTML nicht ladbar: ' + e.message)); });
   return f;

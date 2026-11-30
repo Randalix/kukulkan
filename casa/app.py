@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 import time
+from email.utils import formataddr, getaddresses
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -48,7 +49,7 @@ SUCHEN = [
     ("Posteingang", "tag:inbox"),
     ("Ungelesen", "tag:inbox and tag:unread"),
     ("Markiert", "tag:flagged"),
-    ("Gesendet", "tag:sent and date:8w.."),
+    ("Gesendet", "tag:sent and date:1y.."),
     ("Spam", "tag:spam and date:8w.."),
 ]
 
@@ -140,6 +141,20 @@ def create_app():
             except OSError as e:
                 print(f"abholen: {e}", flush=True)
         return jsonify(stand=f"{rev.uuid.decode() if isinstance(rev.uuid, bytes) else rev.uuid}:{rev.rev}", abholen=abholen)
+
+    @app.route("/casa/api/empfaenger")
+    def empfaenger():
+        """→ {thread_id: [Empfänger]} der neuesten eigenen Mail je Unterhaltung (Ordner „Gesendet“)."""
+        an: dict = {}
+        try:
+            for msg in kukulkan.get_db().messages(f"({request.args.get('query', '')}) and tag:sent",
+                                                  sort=notmuch2.Database.SORT.NEWEST_FIRST):
+                if msg.threadid not in an:
+                    kopf = kukulkan.get_header(msg, "to") or ""
+                    an[msg.threadid] = [formataddr(p) for p in getaddresses([kopf]) if p[1]]
+        except notmuch2.NotmuchError as e:
+            return jsonify({"fehler": str(e)}), 400
+        return jsonify(an)
 
     @app.route("/casa/api/meta")
     def meta():

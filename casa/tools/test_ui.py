@@ -115,7 +115,8 @@ def tw_export():
     '<html><head><style>.k{color:red}</style><link rel="stylesheet" href="https://css.example/a.css"></head>'
     '<body><p class="k">Hallo</p><img src="https://bilder.example/logo.png" onerror="alert(1)">'
     '<script>alert(2)</script><form action="https://x.example"><input name="pw"></form>'
-    '<iframe src="https://x.example"></iframe><a href="javascript:alert(3)">x</a></body></html>\n')
+    '<iframe src="https://x.example"></iframe><a href="javascript:alert(3)">x</a>'
+    '<p>Nackt: https://nackt.example/a?b=1.</p><a href="https://selbst.example/" target="_self">hier</a></body></html>\n')
 # Kontakte: gesendet an Bertha (stark), empfangen von Berthold (schwach) und noreply (nie)
 from email.utils import formatdate
 for i, (von, an) in enumerate([('Joe <joe@example.org>', 'Bertha Beispiel <bertha@beispiel.example>'),
@@ -340,7 +341,7 @@ try:
         ok(len(tw_export()) == 1, 'Mail-Assistent: Übernehmen legt Aufgabe an')
         if bilder: p.screenshot(path=str(bilder / 'mail-assistent-vorschlag.png'))
         p.evaluate("setModus('uebersicht')"); time.sleep(0.3)   # Tabs gibt es nur in der Übersicht
-        ok(p.locator('#kategorien .kat').count() == 9 and p.locator('#kategorien .kat:has-text("Unwichtig")').count() == 1, 'Kategorien als Tab-Leiste (inkl. Unwichtig)')
+        ok(p.locator('#kategorien .kat[data-tag]').count() == 9 and p.locator('#kategorien .kat:has-text("Unwichtig")').count() == 1, 'Kategorien als Tab-Leiste (inkl. Unwichtig)')
         ok(p.locator('#kategorien .neu-n, #kategorien .neueste').count() == 0, 'Tabs: erster Aufruf zählt ab jetzt, kein Altbestand als neu')
         # Gmail-Prinzip: „N neu“ + neueste Mail seit dem letzten Öffnen der Kategorie
         gs = tmp / 'casa/gesehen.json'; g = json.loads(gs.read_text()); g['work'] = 1; gs.write_text(json.dumps(g))
@@ -797,6 +798,35 @@ try:
                          ({'query': 'from:a', 'plus': ['a b']}, 'Tag mit Leerzeichen'),
                          ({'query': 'from:a) or (*', 'plus': ['x']}, 'Ausbruch aus der Klammer'), ({'query': 'from:"a', 'plus': ['x']}, 'offenes Anführungszeichen')]:
             ok(roh('casa/api/regel/pruefen', bad, dict(js, **{'X-Casa': '1'})) == 400, f'Regel abgelehnt: {was}')
+
+        # Ordner „Gesendet“ als Reiter, Zeilen zeigen die Empfänger
+        print('Gesendet + Links')
+        p = neue_seite(b, 1440, 900, filter=False)
+        p.locator('#kategorien .ordner', has_text='Gesendet').click()
+        p.wait_for_function("() => document.querySelector('.thr .wer')?.textContent.startsWith('An: ')", timeout=5000)
+        wer = p.locator('.thr .wer').all_inner_texts()
+        ok(p.locator('#filter').is_hidden() and 'An: Bertha Beispiel' in wer, f'Reiter „Gesendet“ sichtbar, Zeile nennt den Empfänger ({wer})')
+        ok(p.locator('#kategorien .ordner[aria-pressed="true"]').inner_text() == 'Gesendet', 'Reiter „Gesendet“ hervorgehoben')
+        if bilder: p.screenshot(path=str(bilder / 'breit-gesendet.png'))
+        p.locator('#kategorien .ordner', has_text='Eingang').click(); time.sleep(0.8)
+        ok(not any(w.startswith('An: ') for w in p.locator('.thr .wer').all_inner_texts()), 'zurück im Eingang: wieder Absender')
+        # Links: Textansicht
+        text = 'a https://x.example/p_(1). (siehe www.y.example/z) <http://z.example/q?a=1&b=2> javascript:alert(1)\n> https://zitat.example/!'
+        links = p.evaluate("t => [...textMitZitaten(t).querySelectorAll('a')].map(a => [a.textContent, a.getAttribute('href'), a.target, a.rel])", text)
+        ok([l[1] for l in links] == ['https://x.example/p_(1)', 'https://www.y.example/z', 'http://z.example/q?a=1&b=2', 'https://zitat.example/'],
+           f'Text: URLs werden Links, ohne Satzzeichen ({links})')
+        ok(all(l[2] == '_blank' and 'noopener' in l[3] for l in links), 'Links öffnen im neuen Tab')
+        ok(p.evaluate("t => textMitZitaten(t).textContent.includes('(siehe www.y.example/z)')", text), 'Text bleibt unverändert')
+        # Links: HTML-Mail im Sandbox-Iframe
+        such(p, 'id:extern@test'); p.wait_for_selector('.thr'); p.locator('.thr').first.click(); p.wait_for_selector('.msg[open] iframe.htmlrahmen')
+        fr = p.frame_locator('.msg[open] iframe.htmlrahmen')
+        fr.locator('a[href="https://nackt.example/a?b=1"]').wait_for(timeout=5000)
+        ok(fr.locator('a[href="https://selbst.example/"]').get_attribute('target') == '_blank', 'HTML: target=_self wird neuer Tab')
+        p.context.route(re.compile(r'https://nackt\.example/.*'), lambda r: r.fulfill(body='ok'))
+        with p.expect_popup(timeout=5000) as neu: fr.locator('a[href="https://nackt.example/a?b=1"]').click()
+        neu.value.wait_for_url('https://nackt.example/**', timeout=5000)
+        ok(neu.value.url == 'https://nackt.example/a?b=1', f'HTML: Klick auf nackte URL öffnet neuen Tab ({neu.value.url})')
+        ok(not p.jsfehler, f'keine JS-Fehler {p.jsfehler}')
         b.close()
 finally:
     srv.terminate(); srv.wait(5); llm.shutdown()
