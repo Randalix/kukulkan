@@ -4,6 +4,11 @@ Je Konto bleibt eine Verbindung zum Posteingang offen (EXAMINE, nur lesend). Mel
 neue Post, holt `mbsync --pull-new <konto>:INBOX` nur die neuen Mails (ändert nichts auf dem
 Server), danach indexiert `notmuch new` samt Hooks. Der volle Abgleich (mbsync.timer) bleibt.
 
+Gmail meldet neue Mail per IDLE oft erst nach 5–30 s, obwohl sie nach ~5 s abrufbar ist (gemessen 01.12.).
+Deshalb schaut für `CASA_NACHSCHAUEN_KONTEN` (Standard: Gmail) zusätzlich alle `CASA_NACHSCHAUEN_TAKT` s
+(5) eine zweite, nur lesende Verbindung nach: steigt UIDNEXT des Posteingangs, wird wie bei IDLE geholt.
+Fehler verdoppeln den Abstand bis `CASA_NACHSCHAUEN_MAX` (300 s), der nächste Erfolg setzt ihn zurück.
+
 Konten: Kanäle aus ~/.mbsyncrc mit eigenem Posteingang (Zugang über deren PassCmd, nie geloggt).
 `notmuch new` läuft unter derselben Sperre wie in ~/bin/refresh_mail (CASA_NOTMUCH_SPERRE).
 Aufruf: python idle.py      Dienst: casa/deploy/casa-idle.service
@@ -28,6 +33,9 @@ SPERRE = Path(os.getenv("CASA_NOTMUCH_SPERRE", str(Path.home() / ".cache/notmuch
 ERNEUERN = int(os.getenv("CASA_IDLE_ERNEUERN", "540"))     # IDLE alle 9 min neu (tote Verbindung fällt auf)
 GESPERRT_PAUSE = float(os.getenv("CASA_IDLE_PAUSE", "3"))  # voller Abgleich hält den Posteingang: warten
 GESPERRT_VERSUCHE = 100
+NACHSCHAUEN_KONTEN = os.getenv("CASA_NACHSCHAUEN_KONTEN", "j.heintz.90@gmail.com").split()
+NACHSCHAUEN_TAKT = float(os.getenv("CASA_NACHSCHAUEN_TAKT", "5"))
+NACHSCHAUEN_MAX = float(os.getenv("CASA_NACHSCHAUEN_MAX", "300"))
 
 
 def log(text: str) -> None:
@@ -147,30 +155,39 @@ class Imap:
             pass
 
 
-def notmuch_new() -> None:
+def notmuch_new() -> float:
+    """`notmuch new` unter der gemeinsamen Sperre; gibt zurück, wie lange auf die Sperre gewartet wurde."""
     SPERRE.parent.mkdir(parents=True, exist_ok=True)
     with SPERRE.open("a") as f:
+        t = time.monotonic()
         fcntl.flock(f, fcntl.LOCK_EX)
+        gewartet = time.monotonic() - t
         r = subprocess.run(NOTMUCH, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.PIPE, text=True, timeout=600)
     if r.returncode:
         log(f"notmuch new: rc={r.returncode} {r.stderr[-300:]}")
+    return gewartet
 
 
-def abholen(kanal: str) -> bool:
-    """Nur neue Mails des Posteingangs holen, dann indexieren."""
+def abholen(kanal: str, grund: str = "") -> bool:
+    """Nur neue Mails des Posteingangs holen, dann indexieren. Das Log trennt Warten und Arbeit."""
     start = time.monotonic()
+    gesperrt = 0.0
     for _ in range(GESPERRT_VERSUCHE):
+        versuch = time.monotonic()
         r = subprocess.run(MBSYNC + ["--pull-new", f"{kanal}:INBOX"], stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=600)
         if r.returncode == 0 or "locked" not in r.stderr:
             break
         time.sleep(GESPERRT_PAUSE)
+        gesperrt += time.monotonic() - versuch
     if r.returncode:
         log(f"{kanal}: mbsync rc={r.returncode} {r.stderr[-300:]}")
     geholt = time.monotonic() - start
-    notmuch_new()   # auch nach Fehler: der volle Abgleich kann die Mail schon geladen haben
-    log(f"{kanal}: geholt nach {geholt:.1f} s, indexiert nach {time.monotonic() - start:.1f} s")
+    gewartet = notmuch_new()   # auch nach Fehler: der volle Abgleich kann die Mail schon geladen haben
+    log(f"{kanal}: geholt nach {geholt:.1f} s (davon mbsync gesperrt {gesperrt:.1f} s), "
+        f"notmuch-Sperre {gewartet:.1f} s, indexiert nach {time.monotonic() - start:.1f} s"
+        + (f" [{grund}]" if grund else ""))
     return r.returncode == 0
 
 
@@ -179,16 +196,28 @@ class Holer(threading.Thread):
 
     def __init__(self, kanal: str):
         super().__init__(daemon=True)
-        self.kanal, self.anstehend = kanal, threading.Event()
+        self.kanal, self.anstehend, self.grund = kanal, threading.Event(), ""
+
+    def melden(self, grund: str) -> None:
+        self.grund = self.grund or grund
+        self.anstehend.set()
 
     def run(self):
         while True:
             self.anstehend.wait()
             self.anstehend.clear()
+            grund, self.grund = self.grund, ""
             try:
-                abholen(self.kanal)
+                abholen(self.kanal, grund)
             except Exception as e:
                 log(f"{self.kanal}: abholen: {e}")
+
+
+def passwort(konto: dict) -> str:
+    r = subprocess.run(konto["passcmd"], shell=True, capture_output=True, text=True, timeout=60)
+    if r.returncode:
+        raise RuntimeError(f"PassCmd rc={r.returncode}")
+    return r.stdout.split("\n")[0]
 
 
 def lauschen(kanal: str, konto: dict, holer: Holer) -> None:
@@ -196,17 +225,14 @@ def lauschen(kanal: str, konto: dict, holer: Holer) -> None:
     while True:
         imap = None
         try:
-            r = subprocess.run(konto["passcmd"], shell=True, capture_output=True, text=True, timeout=60)
-            if r.returncode:
-                raise RuntimeError(f"PassCmd rc={r.returncode}")
             imap = Imap(konto)
-            imap.anmelden(konto["user"], r.stdout.split("\n")[0])
+            imap.anmelden(konto["user"], passwort(konto))
             log(f"{kanal}: verbunden")
-            holer.anstehend.set()                   # was während der Lücke kam
+            holer.melden("verbunden")               # was während der Lücke kam
             pause = 5
             while True:
                 if imap.warte_auf_neue(ERNEUERN):
-                    holer.anstehend.set()
+                    holer.melden("idle")
         except Exception as e:
             log(f"{kanal}: {e} – neuer Versuch in {pause} s")
         finally:
@@ -214,6 +240,38 @@ def lauschen(kanal: str, konto: dict, holer: Holer) -> None:
                 imap.schliessen()
         time.sleep(pause)
         pause = min(pause * 2, 300)
+
+
+def uidnext(imap: Imap) -> int:
+    for z in imap.befehl("STATUS INBOX (UIDNEXT)"):
+        m = re.search(r"UIDNEXT (\d+)", z)
+        if m:
+            return int(m.group(1))
+    raise ConnectionError("kein UIDNEXT in der Antwort")
+
+
+def nachschauen(kanal: str, konto: dict, holer: Holer) -> None:
+    """Zweite, nur lesende Verbindung: alle NACHSCHAUEN_TAKT s UIDNEXT des Posteingangs vergleichen."""
+    abstand, letzte = NACHSCHAUEN_TAKT, None
+    while True:
+        imap = None
+        try:
+            imap = Imap(konto)
+            imap.anmelden(konto["user"], passwort(konto))   # EXAMINE: nur lesend
+            while True:
+                n = uidnext(imap)
+                if letzte is not None and n > letzte:
+                    holer.melden("nachschauen")
+                letzte = n
+                abstand = NACHSCHAUEN_TAKT                  # Erfolg: Abstand zurück
+                time.sleep(NACHSCHAUEN_TAKT)
+        except Exception as e:
+            log(f"{kanal}: nachschauen: {e} – neuer Versuch in {abstand:.1f} s")
+        finally:
+            if imap:
+                imap.schliessen()
+        time.sleep(abstand)
+        abstand = min(abstand * 2, NACHSCHAUEN_MAX)
 
 
 def main() -> int:
@@ -227,6 +285,9 @@ def main() -> int:
         holer.start()
         faeden.append(threading.Thread(target=lauschen, args=(kanal, konto, holer), daemon=True))
         faeden[-1].start()
+        if kanal in NACHSCHAUEN_KONTEN and NACHSCHAUEN_TAKT > 0:
+            faeden.append(threading.Thread(target=nachschauen, args=(kanal, konto, holer), daemon=True))
+            faeden[-1].start()
     for f in faeden:
         f.join()
     return 0

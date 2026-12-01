@@ -18,6 +18,7 @@ for n in ('mbsync', 'notmuch'): (tmp / n).chmod(0o755)
 
 srv = socket.socket(); srv.bind(('127.0.0.1', 0)); srv.listen()
 befehle, melden, trennen = [], threading.Event(), threading.Event()
+uid, status_fehler = [100], threading.Event()
 def bedienen(c):
     f = c.makefile('rb'); sag = lambda t: c.sendall(t.encode() + b'\r\n')
     sag('* OK fake')
@@ -25,6 +26,10 @@ def bedienen(c):
         z = f.readline().decode().strip()
         if not z: return
         marke, rest = z.split(' ', 1); befehle.append(rest)
+        if rest.startswith('STATUS'):
+            if status_fehler.is_set(): sag(f'{marke} NO nicht jetzt')
+            else: sag(f'* STATUS INBOX (UIDNEXT {uid[0]})'); sag(f'{marke} OK')
+            continue
         if rest != 'IDLE': sag(f'{marke} OK'); continue
         sag('+ idling'); c.settimeout(0.05); puffer = b''
         while b'DONE\r\n' not in puffer:
@@ -48,8 +53,10 @@ rc.write_text(f'IMAPStore a@x.example-remote\nHost 127.0.0.1\nPort {srv.getsockn
               f'PassCmd "+cat {tmp}/pw"\nTLSType None\n\nChannel a@x.example\nFar :a@x.example-remote:\n')
 env = dict(os.environ, HOME=str(tmp), CASA_MBSYNCRC=str(rc), CASA_IDLE_KONTEN='a@x.example fehlt@x.example',
            CASA_MBSYNC=str(tmp / 'mbsync'), CASA_NOTMUCH_NEW=str(tmp / 'notmuch'), CASA_NOTMUCH_SPERRE=str(tmp / 'sperre'),
-           CASA_IDLE_ERNEUERN='2', CASA_IDLE_PAUSE='0.1')
-p = subprocess.Popen([sys.executable, '-u', str(CASA / 'idle.py')], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+           CASA_IDLE_ERNEUERN='2', CASA_IDLE_PAUSE='0.1',
+           CASA_NACHSCHAUEN_KONTEN='a@x.example', CASA_NACHSCHAUEN_TAKT='0.3', CASA_NACHSCHAUEN_MAX='1.2')
+logdatei = open(tmp / 'aus.log', 'w')
+p = subprocess.Popen([sys.executable, '-u', str(CASA / 'idle.py')], env=env, stdout=logdatei, stderr=subprocess.STDOUT, text=True)
 zeilen = lambda n: (tmp / n).read_text().splitlines() if (tmp / n).exists() else []
 def bis(bed, s=8):
     ende = time.time() + s
@@ -60,14 +67,28 @@ def bis(bed, s=8):
 try:
     ok(bis(lambda: len(zeilen('notmuch.log')) == 1), 'nach dem Verbinden: einmal nachholen und indexieren')
     ok(zeilen('mbsync.log') == ['--pull-new a@x.example:INBOX'] * 3, f'nur neue Mails des Posteingangs, bei Sperre erneut ({zeilen("mbsync.log")})')
-    ok(befehle[:2] == ['LOGIN "a@x.example" "ge\\"heim"', 'EXAMINE INBOX'], 'Anmeldung maskiert, Posteingang nur lesend')
+    ok(befehle.count('LOGIN "a@x.example" "ge\\"heim"') == 2 and befehle.count('EXAMINE INBOX') == 2, 'beide Verbindungen: Anmeldung maskiert, Posteingang nur lesend')
     ok(bis(lambda: befehle.count('IDLE') >= 2) and len(zeilen('notmuch.log')) == 1, 'IDLE wird erneuert, ohne abzuholen')
     t0 = time.time(); melden.set()
     ok(bis(lambda: len(zeilen('notmuch.log')) == 2, 3), f'EXISTS → sofort abholen ({time.time() - t0:.2f} s)')
     n = befehle.count('EXAMINE INBOX'); trennen.set()
     ok(bis(lambda: befehle.count('EXAMINE INBOX') == n + 1 and len(zeilen('notmuch.log')) == 3, 12), 'Abbruch → neu verbinden und nachholen')
+    # Nachschauen (zweite Verbindung): neue UID ohne EXISTS-Meldung genügt
+    n = len(zeilen('notmuch.log')); t0 = time.time(); uid[0] += 1
+    ok(bis(lambda: len(zeilen('notmuch.log')) == n + 1, 3), f'UIDNEXT steigt (ohne IDLE-Meldung) → abholen ({time.time() - t0:.2f} s)')
+    time.sleep(1)
+    ok(len(zeilen('notmuch.log')) == n + 1, 'unveränderte UIDNEXT → kein weiterer Abruf')
+    # Fehler: Abstand verdoppelt sich bis zur Grenze, nach der Erholung wird Verpasstes nachgeholt
+    status_fehler.set(); uid[0] += 1
+    ok(bis(lambda: (tmp / 'aus.log').read_text().count('nachschauen:') >= 4, 12), 'Fehler → Wiederholung mit wachsendem Abstand')
+    abstaende = [float(x) for x in __import__('re').findall(r'nachschauen: .* neuer Versuch in ([\d.]+) s', (tmp / 'aus.log').read_text())]
+    ok(abstaende[:4] == [0.3, 0.6, 1.2, 1.2], f'Abstände 0,3 → 0,6 → 1,2 (Grenze) ({abstaende[:4]})')
+    status_fehler.clear()
+    ok(bis(lambda: len(zeilen('notmuch.log')) == n + 2, 8), 'nach der Erholung: die in der Lücke gekommene Mail wird geholt')
+    erlaubt = ('LOGIN ', 'EXAMINE INBOX', 'STATUS INBOX (UIDNEXT)', 'IDLE', 'DONE')
+    ok(all(b.startswith(erlaubt) for b in befehle), f'nur lesende Befehle ({sorted({b.split()[0] for b in befehle})})')
 finally:
-    p.terminate(); aus = p.communicate(timeout=5)[0]
+    p.terminate(); p.wait(timeout=5); logdatei.close(); aus = (tmp / 'aus.log').read_text()
 ok('heim' not in aus, 'Passwort steht nie im Log')
 print(f'\n{"FEHLER: " + str(len(fehler)) + chr(10) + aus if fehler else "alles grün"}')
 sys.exit(1 if fehler else 0)
