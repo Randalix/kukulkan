@@ -56,6 +56,9 @@ mail("engbeleg", 100, betreff="Deine Bestellung ist unterwegs")
 mail("socialeuro", 40, "no-reply@social.example.org", "Biete Rad für 50 €")
 mail("falschinvoice", 100)
 mail("socialinvoice", 40, "no-reply@social.example.org", "Hallo")
+mail("aehnlich", 100, "jobs-news@shop.example.org")
+mail("name", 100, '"news@shop.example.org" <mensch@example.org>')
+mail("subdomain", 40, "x@mail.social.example.org", "Hallo")
 mail("fremd", 100, "mensch@example.org")
 mail("belegfach", 100, konto=BELEGE)
 mail("riot", 100, konto=RIOT)
@@ -82,7 +85,7 @@ db.close()
 weg = {e["id"].split("@")[0] for e in treffer}
 grund = {e["id"].split("@")[0]: e["grund"] for e in geschuetzt}
 
-ok(weg == {"alt", "betrag", "werbung", "social", "riot", "falschinvoice"}, f"nur fällige Mails ausgewählt: {sorted(weg)}")
+ok(weg == {"alt", "betrag", "werbung", "social", "riot", "falschinvoice", "subdomain"}, f"nur fällige Mails ausgewählt: {sorted(weg)}")
 ok(grund.get("beleg") == "Beleg-Wort", "Bestellbestätigung bleibt")
 ok(grund.get("engbeleg") == "Beleg-Wort", "Newsletter: eindeutige Beleg-Formulierung bleibt")
 ok(grund.get("socialeuro") == "Beleg-Wort", "Benachrichtigung: Betrag im Betreff bleibt")

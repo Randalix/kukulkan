@@ -7,6 +7,7 @@ Aufruf:  python -m loeschen [--regeln DATEI] [--beispiele N]   (Arbeitsverzeichn
 """
 import argparse
 import collections
+import email.utils
 import json
 import os
 import re
@@ -53,6 +54,15 @@ def lade_regeln(pfad: Path) -> list:
     return gruppen
 
 
+def passt(von: str, regel: str) -> bool:
+    """Genaue Adresse (bzw. Domain). notmuchs `from:` vergleicht nur Wortfolgen:
+    `news@x.com` träfe auch `jobs-news@x.com` oder eine Adresse im Anzeigenamen."""
+    adresse, regel = email.utils.parseaddr(von)[1].lower(), regel.lower()
+    if "@" in regel:
+        return adresse == regel
+    return adresse.endswith("@" + regel) or adresse.endswith("." + regel)
+
+
 def finde(db: notmuch2.Database, gruppen: list, jetzt: float = None):
     """→ (treffer, geschuetzt); Einträge: dict(gruppe, absender, id, betreff, datum[, grund])."""
     jetzt = jetzt or time.time()
@@ -67,6 +77,12 @@ def finde(db: notmuch2.Database, gruppen: list, jetzt: float = None):
             q = f'from:"{absender}" and date:..@{grenze} and ({konten}) and not {nur_andere}'
             for m in db.messages(q, exclude_tags=[]):
                 if m.messageid in gesehen:
+                    continue
+                try:
+                    von = m.header("from")
+                except LookupError:
+                    continue
+                if not passt(von, absender):
                     continue
                 gesehen.add(m.messageid)
                 try:
