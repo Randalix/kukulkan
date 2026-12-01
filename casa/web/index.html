@@ -129,6 +129,18 @@
   @media (min-width: 761px) { #liste { view-transition-name: liste; } #vorschau { view-transition-name: mailbox; } #ki { view-transition-name: ki; } #filter { view-transition-name: filter; } }
 
   /* Rückgängig-Hinweis */
+  #sortieren-dialog { width: min(380px, calc(100vw - 24px)); padding: 14px 16px 16px; border: 1px solid var(--linie); border-radius: 14px; background: var(--papier); color: var(--text); box-shadow: 0 10px 40px var(--schatten); }
+  #sortieren-dialog::backdrop { background: rgb(0 0 0 / .35); }
+  .sd-kopf { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sd-kopf h3 { margin: 0; font-size: 16px; }
+  #sortieren-betreff { margin: 6px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--leise); font-size: 13px; }
+  #sortieren-betreff:empty { display: none; }
+  #sortieren-kats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+  #sortieren-kats .knopf { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; text-align: left; }
+  #sortieren-kats .knopf[aria-pressed="true"] { border-color: var(--akzent); color: var(--akzent); font-weight: 600; }
+  #sortieren-kats kbd { color: var(--leise); font: 11px/1 inherit; }
+  @media (pointer: coarse) { #sortieren-kats kbd { display: none; } }
+  #sortieren-regel { width: 100%; }
   #toast { position: fixed; left: 50%; bottom: calc(18px + var(--unten)); transform: translateX(-50%); z-index: 90; display: none; gap: 6px; align-items: center; background: var(--text); color: var(--papier); padding: 6px 8px 6px 16px; border-radius: 12px; box-shadow: 0 6px 20px var(--schatten); font-size: 14px; max-width: calc(100vw - 24px); }
   #toast.offen { display: flex; }
   #toast span { padding-right: 6px; }
@@ -373,7 +385,7 @@
   <button class="knopf" type="button" data-aktion="archiv" title="e">Archiv</button>
   <button class="knopf" type="button" data-aktion="gelesen" title="Shift+I">Gelesen</button>
   <button class="knopf" type="button" data-aktion="ungelesen" title="Shift+U">Ungelesen</button>
-  <button class="knopf" type="button" data-aktion="unwichtig" title="Aus „Wichtig“ sortieren (-)">Sortieren</button>
+  <button class="knopf" type="button" id="auswahl-sortieren" title="Kategorie wählen (-)">Sortieren</button>
   <button class="knopf" type="button" data-aktion="spam" title="!">Spam</button>
   <button class="knopf" type="button" data-aktion="kein_spam" id="auswahl-keinspam" hidden>Kein Spam</button>
   <select id="auswahl-kat" aria-label="Kategorie für die Auswahl"><option value="">Kategorie …</option></select>
@@ -405,7 +417,7 @@
         <select id="kat-wahl" aria-label="Kategorie dieser Unterhaltung"><option value="">Kategorie …</option></select>
         <button class="knopf" type="button" id="antworten" title="Antworten (r)"><span class="ic">↩</span><span class="txt">Antworten</span></button>
         <button class="knopf" type="button" id="archivieren" title="Aus dem Posteingang nehmen (e)"><span class="ic">✓</span><span class="txt">Archiv</span></button>
-        <button class="knopf" type="button" id="unwichtig-knopf" title="Aus „Wichtig“ sortieren – Assistent schlägt eine Regel vor (-)"><span class="ic">↓</span><span class="txt">Sortieren</span></button>
+        <button class="knopf" type="button" id="unwichtig-knopf" title="Kategorie wählen (-)" aria-haspopup="dialog"><span class="ic">↓</span><span class="txt">Sortieren</span></button>
         <button class="knopf" type="button" id="spam-knopf" title="Als Spam markieren (!)"><span class="ic">⚠</span><span class="txt">Spam</span></button>
       </div>
     </div>
@@ -461,6 +473,12 @@
   <button type="button" role="tab" data-ansicht="ki" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Assistent</button>
 </nav>
 
+<dialog id="sortieren-dialog" aria-labelledby="sortieren-titel">
+  <div class="sd-kopf"><h3 id="sortieren-titel">Sortieren</h3><form method="dialog"><button class="knopf klein" aria-label="Schließen">✕</button></form></div>
+  <p id="sortieren-betreff"></p>
+  <div id="sortieren-kats"></div>
+  <button class="knopf" type="button" id="sortieren-regel" title="Der Assistent schlägt eine Regel für Mails wie diese vor">✦ Regel für solche Mails …</button>
+</dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -674,8 +692,8 @@ function threadZeile(t) {
   const tid = t.thread_id, neu = t.tags.includes('unread');
   const tags = t.tags.filter(x => !VERSTECKT.has(x) && !x.startsWith('grp:') && !x.startsWith('due:')).slice(0, 4);
   const gewaehlt = zustand.auswahl.has(tid);
-  const IC = { archiv: '✓', gelesen: '●', ungelesen: '○', unwichtig: '↓', spam: '⚠', kein_spam: '↩' };
-  const knopf = (txt, a, title) => el('button', { type: 'button', title, 'aria-label': txt, 'data-ic': IC[a] || '', onclick: e => { e.stopPropagation(); aktion([tid], a); } }, el('span', { class: 'txt' }, txt));
+  const IC = { archiv: '✓', gelesen: '●', ungelesen: '○', sortieren: '↓', spam: '⚠', kein_spam: '↩' };
+  const knopf = (txt, a, title) => el('button', { type: 'button', title, 'aria-label': txt, 'data-ic': IC[a] || '', onclick: e => { e.stopPropagation(); a === 'sortieren' ? sortierDialog([tid]) : aktion([tid], a); } }, el('span', { class: 'txt' }, txt));
   const li = el('li', { class: 'zeile' + (gewaehlt ? ' gewaehlt' : '') + (tid === zustand.cursor ? ' cursor' : ''), 'data-thread': tid },
     el('input', { type: 'checkbox', class: 'wahl', 'aria-label': 'Auswählen', checked: gewaehlt, onclick: e => { if (e.shiftKey && zustand.cursor) { e.preventDefault(); bereich(zustand.cursor, tid); } }, onchange: e => waehle(tid, e.target.checked) }),
     el('button', { class: 'thr' + (neu ? ' neu' : ''), type: 'button', 'data-thread': tid, 'aria-current': tid === zustand.thread, onclick: e => {
@@ -693,7 +711,7 @@ function threadZeile(t) {
       el('span', { class: 'wann' }, wann(t.newest_date))),
     el('span', { class: 'aktionen' }, /\btag:spam\b/.test(zustand.query)
       ? knopf('Kein Spam', 'kein_spam', 'Zurück in den Posteingang')
-      : [knopf('Archiv', 'archiv', 'Aus dem Posteingang (e)'), neu ? knopf('Gelesen', 'gelesen', 'Als gelesen markieren (Shift+I)') : knopf('Ungelesen', 'ungelesen', 'Als ungelesen markieren (Shift+U)'), t.tags.includes('unwichtig') ? null : knopf('Sortieren', 'unwichtig', 'Aus „Wichtig“ sortieren – Assistent schlägt eine Regel vor (-)'), knopf('Spam', 'spam', 'Als Spam markieren (!)')]));
+      : [knopf('Archiv', 'archiv', 'Aus dem Posteingang (e)'), neu ? knopf('Gelesen', 'gelesen', 'Als gelesen markieren (Shift+I)') : knopf('Ungelesen', 'ungelesen', 'Als ungelesen markieren (Shift+U)'), knopf('Sortieren', 'sortieren', 'Kategorie wählen (-)'), knopf('Spam', 'spam', 'Als Spam markieren (!)')]));
   wischen(li, t);
   vorschauAn(li, tid);
   return li;
@@ -789,8 +807,8 @@ function toast(text, knoepfe = [], dauer = 6000) {
 }
 
 // Feste Aktionen, wie im Server (casa/regeln.py AKTIONEN)
-const AKT = { archiv: [[], ['inbox']], gelesen: [[], ['unread']], ungelesen: [['unread'], []], spam: [['spam'], ['inbox', 'unread']], kein_spam: [['inbox', 'kein-spam'], ['spam']], unwichtig: [['unwichtig'], []] };
-const AKT_TEXT = { archiv: 'archiviert', gelesen: 'gelesen', ungelesen: 'ungelesen', spam: 'als Spam markiert', kein_spam: 'zurück im Posteingang', unwichtig: 'aus „Wichtig“ sortiert' };
+const AKT = { archiv: [[], ['inbox']], gelesen: [[], ['unread']], ungelesen: [['unread'], []], spam: [['spam'], ['inbox', 'unread']], kein_spam: [['inbox', 'kein-spam'], ['spam']] };
+const AKT_TEXT = { archiv: 'archiviert', gelesen: 'gelesen', ungelesen: 'ungelesen', spam: 'als Spam markiert', kein_spam: 'zurück im Posteingang' };
 function passtNoch(t) {   // gehört der Thread nach der Aktion noch zur aktuellen Suche?
   const q = zustand.query;
   const verlangt = tag => new RegExp(`(^|[\\s(])tag:${tag}\\b`).test(q) && !new RegExp(`not\\s+tag:${tag}\\b`).test(q);
@@ -798,6 +816,8 @@ function passtNoch(t) {   // gehört der Thread nach der Aktion noch zur aktuell
   // Ansicht „Wichtig“: unwichtige Kategorie (und nicht markiert) → raus
   if (q === zustand.meta?.suchen?.[0]?.query && !t.tags.includes('flagged') &&
       (zustand.meta?.kategorien || []).some(k => !k.wichtig && t.tags.includes(k.tag))) return false;
+  const ansichtKat = (zustand.meta?.kategorien || []).find(k => k.query === q);
+  if (ansichtKat && !t.tags.includes(ansichtKat.tag)) return false;
   return ['inbox', 'unread', 'spam'].every(tag => !verlangt(tag) || t.tags.includes(tag));
 }
 function eigeneAdresse(a) { return (zustand.meta?.konten || []).some(k => k && a.toLowerCase() === k.toLowerCase()); }
@@ -825,21 +845,15 @@ async function gelesenBeimOeffnen(tid) {
   } else if (t) t.tags = t.tags.filter(x => x !== 'unread');
   ladeMetaBald();
 }
-async function aktion(tids, name) {
-  tids = [...new Set(tids.filter(Boolean))]; if (!tids.length) return;
-  const vorher = Object.fromEntries(tids.map(tid => [tid, zustand.threads.find(x => x.thread_id === tid)]));
-  let r;
-  for (const tid of tids) threadCache.delete(tid);
-  try { r = await post('/casa/api/aktion', { threads: tids, aktion: name }); }
-  catch (e) { toast('Fehler: ' + e.message); return; }
-  const [plus, minus] = AKT[name];
+// Tags geänderter Threads in der Liste nachziehen; was nicht mehr zur Ansicht passt, fällt raus
+function nachziehen(tids, neueTags) {
   const offen = zustand.thread;
   let weiter = null;
   for (const tid of tids) {
     const i = zustand.threads.findIndex(x => x.thread_id === tid);
     if (i < 0) continue;
     const t = zustand.threads[i];
-    t.tags = t.tags.filter(x => !minus.includes(x)).concat(plus.filter(x => !t.tags.includes(x)));
+    t.tags = neueTags(t.tags);
     if (passtNoch(t)) { zeileVon(tid)?.replaceWith(threadZeile(t)); continue; }
     if ((tid === offen || tid === zustand.cursor) && !weiter) weiter = nachbar(tid, tids);
     zustand.threads.splice(i, 1); if (i < zustand.gezeigt) zustand.gezeigt--;
@@ -852,13 +866,57 @@ async function aktion(tids, name) {
     else if (weiter && document.body.dataset.modus === 'lesen') oeffne(weiter, false);
     else { leer(); setModus('uebersicht'); if (weiter) setCursor(weiter); }
   } else if (weiter) setCursor(weiter);
+}
+/* Sortieren von Hand: Popup mit den Kategorien (Klick oder Ziffer). KI nur auf Wunsch (Regel). */
+function sortierDialog(tids) {
+  tids = [...new Set(tids.filter(Boolean))];
+  const kats = zustand.meta?.kategorien || [];
+  if (!tids.length || !kats.length || $('#sortieren-dialog').open) return;
+  const d = $('#sortieren-dialog'), eins = tids.length === 1;
+  const t = eins ? zustand.threads.find(x => x.thread_id === tids[0]) : null;
+  const jetzt = eins ? katVon(t ? t.tags : zustand.msgs.flatMap(m => m.tags)) : '';
+  $('#sortieren-titel').textContent = eins ? 'Sortieren' : `${tids.length} Unterhaltungen sortieren`;
+  $('#sortieren-betreff').textContent = eins ? (t?.subject || zustand.msgs[0]?.subject || '') : '';
+  $('#sortieren-kats').replaceChildren(...kats.map((k, i) => el('button', { class: 'knopf', type: 'button', 'data-tag': k.tag, title: k.hilfe || '', 'aria-pressed': k.tag === jetzt, onclick: () => { d.close(); einsortieren(tids, k.tag); } },
+    el('span', {}, k.name), i < 9 ? el('kbd', {}, i + 1) : null)));
+  const regelKnopf = $('#sortieren-regel');
+  regelKnopf.hidden = !eins;
+  regelKnopf.onclick = () => { d.close(); regel(undefined, tids[0]); };
+  d.showModal();
+  ($('#sortieren-kats [aria-pressed="true"]') || $('#sortieren-kats button')).focus();
+}
+async function einsortieren(tids, tag) {
+  let r;
+  for (const tid of tids) threadCache.delete(tid);
+  try { r = await post('/casa/api/kategorie', { zuordnung: Object.fromEntries(tids.map(t => [t, tag])) }); }
+  catch (e) { toast('Fehler: ' + e.message); return; }
+  const andere = katTags().filter(x => x !== tag);
+  for (const m of tids.includes(zustand.thread) ? zustand.msgs : []) m.tags = m.tags.filter(x => !andere.includes(x)).concat(m.tags.includes(tag) ? [] : [tag]);
+  nachziehen(tids, tags => tags.filter(x => !andere.includes(x) && x !== tag).concat(tag));
+  auswahlLeeren();
+  if (zustand.thread) katWahlSetzen();
+  toast(`${tids.length === 1 ? 'Unterhaltung' : tids.length + ' Unterhaltungen'} als ${katName(tag)} einsortiert`, [['Rückgängig', () => rueckgaengig(r.token)]]);
+  ladeMetaBald();
+}
+$('#sortieren-dialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });   // Klick daneben schließt
+$('#sortieren-dialog').addEventListener('keydown', e => {
+  e.stopPropagation();   // die Listen-Kürzel ruhen, solange das Popup offen ist
+  if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); $('#sortieren-kats').children[e.key - 1]?.click(); }
+});
+$('#auswahl-sortieren').addEventListener('click', () => sortierDialog([...zustand.auswahl]));
+async function aktion(tids, name) {
+  tids = [...new Set(tids.filter(Boolean))]; if (!tids.length) return;
+  const vorher = Object.fromEntries(tids.map(tid => [tid, zustand.threads.find(x => x.thread_id === tid)]));
+  let r;
+  for (const tid of tids) threadCache.delete(tid);
+  try { r = await post('/casa/api/aktion', { threads: tids, aktion: name }); }
+  catch (e) { toast('Fehler: ' + e.message); return; }
+  const [plus, minus] = AKT[name];
+  nachziehen(tids, tags => tags.filter(x => !minus.includes(x)).concat(plus.filter(x => !tags.includes(x))));
   const n = tids.length;
   const knoepfe = [['Rückgängig', () => rueckgaengig(r.token)]];
   const adr = name === 'spam' && n === 1 ? absender(vorher[tids[0]]) : '';
   if (adr) knoepfe.push([`Immer Spam: ${adr}`, () => immerSpam(adr)]);
-  // Unwichtig: Assistent öffnet sich und schlägt eine Regel für Mails wie diese vor
-  if (name === 'unwichtig' && n === 1) regel('Mails wie diese sind unwichtig: Tag unwichtig hinzufügen, im Posteingang lassen (minus leer). Am besten nach Absender-Adresse oder -Domain.', tids[0],
-    { plus: ['unwichtig'], minus: [], name: r => 'Unwichtig: ' + (r.query || '').replace(/^from:/, '') });
   toast(`${n === 1 ? 'Unterhaltung' : n + ' Unterhaltungen'} ${AKT_TEXT[name]}`, knoepfe, adr ? 10000 : 6000);
   ladeMetaBald();
 }
@@ -1349,7 +1407,7 @@ $('#suche').addEventListener('blur', () => { if (schmal.matches) setTimeout(() =
 $('#suche').addEventListener('keydown', e => { if (e.key === 'Escape' && schmal.matches) { e.stopPropagation(); $('#suche').blur(); sucheAuf(false); } });
 $('#antworten').addEventListener('click', () => { if (!$('#antwort').hidden) $('#antwort-text').focus(); else { const m = letzteMail(); if (m) schreiben(m); } });
 $('#archivieren').addEventListener('click', () => aktion([zustand.thread], 'archiv'));
-$('#unwichtig-knopf').addEventListener('click', () => aktion([zustand.thread], 'unwichtig'));
+$('#unwichtig-knopf').addEventListener('click', () => sortierDialog([zustand.thread]));
 $('#spam-knopf').addEventListener('click', e => aktion([zustand.thread], e.currentTarget.dataset.aktion || 'spam'));
 
 /* ---------- Rechts: Assistent (lokales Modell) ---------- */
@@ -1592,7 +1650,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'e') { aktion(ziel, 'archiv'); }
   else if (e.key === '!') { aktion(ziel, /\btag:spam\b/.test(zustand.query) ? 'kein_spam' : 'spam'); }
   else if (e.key === 'I') { aktion(ziel, 'gelesen'); }
-  else if (e.key === '-') { aktion(ziel, 'unwichtig'); }
+  else if (e.key === '-') { e.preventDefault(); sortierDialog(ziel); }
   else if (e.key === 'U') { aktion(ziel, 'ungelesen'); }
   else if (e.key === 'Escape') { if (zustand.auswahl.size) auswahlLeeren(); else if (!schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); }
   else if (e.key === '/') { e.preventDefault(); if (vollLesen()) setModus('uebersicht'); if (schmal.matches) sucheAuf(true); else { filterAuf(true); $('#suche').focus(); $('#suche').select(); } }

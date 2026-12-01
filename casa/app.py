@@ -207,6 +207,18 @@ def create_app():
     def ki_fehler(e):
         return jsonify({"fehler": str(e)}), 502
 
+    def merken(stand) -> str:
+        """Schnappschuss fürs Rückgängig ablegen (10 min, höchstens 100)."""
+        token = _uuid.uuid4().hex
+        with schnapp_lock:
+            jetzt = _time.time()
+            for k in [k for k, (t, _) in schnappschuesse.items() if jetzt - t > 600]:
+                del schnappschuesse[k]
+            while len(schnappschuesse) >= 100:
+                schnappschuesse.pop(next(iter(schnappschuesse)))
+            schnappschuesse[token] = (jetzt, stand)
+        return token
+
     def thread_ids() -> list:
         ids = (request.get_json() or {}).get("threads") or []
         if not isinstance(ids, list) or len(ids) > 200 or not all(
@@ -237,12 +249,14 @@ def create_app():
         kat_tags = {k["tag"] for k in regeln.kategorien()}
         if not isinstance(zu, dict) or len(zu) > 200:
             abort(400)
-        n = 0
         for tid, tag in zu.items():
             if not (isinstance(tid, str) and tid.isalnum()) or tag not in kat_tags:
                 abort(400, description=f"Ungültig: {tid} → {tag}")
+        vorher = regeln.kategorie_stand(list(zu), kat_tags)
+        n = 0
+        for tid, tag in zu.items():
             n += regeln.tagge(f"thread:{tid}", [tag], sorted(kat_tags - {tag}))
-        return jsonify({"nachrichten": n})
+        return jsonify({"nachrichten": n, "token": merken((vorher, sorted(kat_tags)))})
 
     @app.route("/casa/api/regel/vorschlag", methods=["POST"])
     def regel_vorschlag():
@@ -314,7 +328,8 @@ def create_app():
                 eintrag = schnappschuesse.pop(str(d.get("token")), None)
             if not eintrag:
                 abort(410, description="Rückgängig nicht mehr möglich")
-            n = regeln.rueckgaengig(eintrag[1])
+            stand = eintrag[1]   # Aktion: {mid: Tags}; Sortieren: ({mid: Kategorien}, alle Kategorien)
+            n = regeln.kategorie_zurueck(*stand) if isinstance(stand, tuple) else regeln.rueckgaengig(stand)
             try:
                 kachel.schreiben()
             except Exception as e:
@@ -326,15 +341,7 @@ def create_app():
             kachel.schreiben()
         except Exception as e:   # Startseiten-Zähler darf keine Aktion scheitern lassen
             app.logger.warning("kachel: %s", e)
-        token = _uuid.uuid4().hex
-        with schnapp_lock:
-            jetzt = _time.time()
-            for k in [k for k, (t, _) in schnappschuesse.items() if jetzt - t > 600]:
-                del schnappschuesse[k]
-            while len(schnappschuesse) >= 100:
-                schnappschuesse.pop(next(iter(schnappschuesse)))
-            schnappschuesse[token] = (jetzt, vorher)
-        return jsonify({"nachrichten": len(vorher), "token": token})
+        return jsonify({"nachrichten": len(vorher), "token": merken(vorher)})
 
     @app.route("/casa/api/themen", methods=["POST"])
     def themen_erzeugen():

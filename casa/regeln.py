@@ -397,6 +397,33 @@ def tagge(query: str, plus: List[str], minus: List[str], limit: int = 5000) -> i
     return n
 
 
+def kategorie_stand(thread_ids: List[str], kat_tags: Iterable[str]) -> Dict[str, List[str]]:
+    """{message_id: [Kategorie-Tags jetzt]} – Schnappschuss fürs Rückgängig beim Sortieren."""
+    db = schreib_db()
+    try:
+        return {m.messageid: sorted(set(kat_tags) & set(m.tags))
+                for t in thread_ids for m in db.messages(f"thread:{t}", exclude_tags=[])}
+    finally:
+        db.close()
+
+
+def kategorie_zurueck(vorher: Dict[str, List[str]], kat_tags: Iterable[str]) -> int:
+    """Stellt die Kategorien laut Schnappschuss wieder her (andere Tags bleiben)."""
+    db = schreib_db()
+    try:
+        with db.atomic():
+            for mid, alt in vorher.items():
+                msg = db.find(mid)
+                with msg.frozen():
+                    for t in set(kat_tags) - set(alt):
+                        msg.tags.discard(t)
+                    for t in alt:
+                        msg.tags.add(t)
+    finally:
+        db.close()
+    return len(vorher)
+
+
 # ---- Aktionen aus der Liste (feste Tag-Änderungen, mit Rückgängig) ----------
 AKTIONEN = {
     "archiv": ([], ["inbox"]),
