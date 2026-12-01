@@ -13,7 +13,9 @@ import fcntl
 import imaplib
 import os
 import re
+import ssl
 import subprocess
+import time
 
 import idle
 import loeschen as lo
@@ -36,7 +38,9 @@ def verbinde():
     r = subprocess.run(konto["passcmd"], shell=True, capture_output=True, text=True, timeout=60)
     if r.returncode:
         raise Abbruch(f"PassCmd rc={r.returncode}")
-    m = imaplib.IMAP4_SSL(konto["host"], konto["port"], timeout=60)
+    # Ohne eigenen Kontext prüft imaplib (Python 3.13) weder Zertifikat noch Servernamen.
+    m = imaplib.IMAP4_SSL(konto["host"], konto["port"], timeout=60,
+                          ssl_context=ssl.create_default_context())
     m.login(konto["user"], r.stdout.split("\n")[0])
     # imaplib kennt sonst nur die Fähigkeiten von vor der Anmeldung (ohne MOVE)
     m.capabilities = tuple(m.capability()[1][-1].decode().upper().split())
@@ -69,26 +73,66 @@ def _kopf(nachricht, name: str) -> str:
     return str(email.header.make_header(email.header.decode_header(wert))) if wert else ""
 
 
-def pruefe(m, uid, e: dict, belegfilter: str):
+def antwort(daten: list, uid: str):
+    """→ (eigene Metadaten, Kopfzeilen, fremde Meldungen zur selben UID) oder None.
+
+    imaplib mischt unaufgeforderte FETCH-Meldungen (auch zu anderen Mails) unter die Antwort.
+    Zur eigenen Antwort gehören nur das Tupel und der Rest direkt dahinter."""
+    stellen = [i for i, d in enumerate(daten) if isinstance(d, tuple)]
+    if len(stellen) != 1:
+        return None
+    i = stellen[0]
+    teile, belegt = [daten[i][0]], {i}
+    if i + 1 < len(daten) and isinstance(daten[i + 1], bytes) and not re.match(rb"\d+ \(", daten[i + 1]):
+        teile.append(daten[i + 1])
+        belegt.add(i + 1)
+    meta = b" ".join(teile).decode("utf8", "replace")
+    meine = re.compile(rf"\bUID {uid}\b")
+    if not meine.search(meta):
+        return None
+    fremd = [d.decode("utf8", "replace") for k, d in enumerate(daten)
+             if k not in belegt and isinstance(d, bytes)]
+    return meta, daten[i][1], [z for z in fremd if meine.search(z)]
+
+
+def eigener_thread(m, thread: str) -> bool:
+    """Hat Joe in dem Gmail-Thread geschrieben? (Der lokale Stand kann veraltet sein.)"""
+    von = " ".join(f"from:{a}" for a in lo.EIGENE)
+    typ, daten = m.uid("SEARCH", None, "X-GM-THRID", thread, "X-GM-RAW", f'"{{from:me {von}}}"')
+    if typ != "OK":
+        raise Abbruch(f"SEARCH Thread: {typ}")
+    return bool(daten and daten[0] and daten[0].split())
+
+
+def pruefe(m, uid, e: dict, gruppe: dict, jetzt: float = None):
     """Prüft einen Treffer auf dem Server → None (darf weg) oder der Grund, ihn zu behalten."""
-    typ, daten = m.uid("FETCH", uid, "(FLAGS X-GM-LABELS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM SUBJECT)])")
-    teile = [d for d in daten or [] if isinstance(d, tuple)]
-    if typ != "OK" or len(teile) != 1:
+    typ, daten = m.uid("FETCH", uid, "(UID FLAGS INTERNALDATE X-GM-LABELS X-GM-THRID "
+                                     "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM SUBJECT)])")
+    teile = antwort(daten or [], uid.decode()) if typ == "OK" else None
+    if not teile:
         return "nicht prüfbar"
+    meta, kopf, weitere = teile
     # FLAGS/Labels stehen je nach Server vor oder nach dem Kopfzeilen-Block
-    meta = b" ".join([teile[0][0]] + [d for d in daten if isinstance(d, bytes)]).decode("utf8", "replace")
     flags = re.search(r"FLAGS \(([^)]*)\)", meta)
     labels = re.search(r'X-GM-LABELS \(((?:"(?:\\.|[^"\\])*"|[^()"])*)\)', meta)
-    if not flags or not labels:
+    thread = re.search(r"X-GM-THRID (\d+)", meta)
+    eingang = imaplib.Internaldate2tuple(meta.encode())
+    if not flags or not labels or not thread or not eingang:
         return "nicht prüfbar"
-    for flag in flags.group(1).lower().split():
-        if flag in SCHUTZ_FLAGS:
-            return SCHUTZ_FLAGS[flag]
+    alle_flags = flags.group(1).split()
+    for zeile in weitere:             # neuere Meldung zur selben Mail: zählt zusätzlich als Schutz
+        alle_flags += [f for t in re.findall(r"FLAGS \(([^)]*)\)", zeile) for f in t.split()]
+    for flag in alle_flags:
+        if flag.lower() in SCHUTZ_FLAGS:
+            return SCHUTZ_FLAGS[flag.lower()]
     marken = labels.group(1).lower().replace("\\\\", "\\")
     for marke, grund in SCHUTZ_LABELS.items():
         if marke in marken:
             return grund
-    nachricht = email.message_from_bytes(teile[0][1])
+    # Dieselbe Message-ID kann eine neue Mail tragen; notmuch kennt dann nur eines der Daten.
+    if time.mktime(eingang) > (jetzt or time.time()) - int(gruppe["tage"]) * 86400:
+        return "zu jung"
+    nachricht = email.message_from_bytes(kopf)
     try:
         mid = (nachricht.get("message-id") or "").strip().strip("<>")
         von, betreff = _kopf(nachricht, "from"), _kopf(nachricht, "subject")
@@ -98,8 +142,10 @@ def pruefe(m, uid, e: dict, belegfilter: str):
         return "andere Message-ID"
     if not lo.passt(von, e["absender"]):
         return "anderer Absender"
-    if lo.FILTER[belegfilter].search(betreff):
+    if lo.FILTER[gruppe.get("belegfilter", "streng")].search(betreff):
         return "Beleg-Wort"
+    if eigener_thread(m, thread.group(1)):
+        return "eigener Thread"
     return None
 
 
@@ -111,17 +157,26 @@ def protokoll(text: str) -> None:
 
 
 def gmail_kandidaten(db, treffer: list) -> list:
-    """Nur Treffer, deren Dateien alle im Gmail-Konto liegen; älteste zuerst."""
+    """Nur Gmail-Treffer, die noch in „Alle Nachrichten“ liegen; älteste zuerst.
+
+    Alle Dateien im Gmail-Konto, eine in `All Mail`, keine in Papierkorb oder Spam: sonst
+    zählten schon Verschobene bis zur Leerung weiter mit (und gegen die Tagesgrenze)."""
     wurzel = str(db.config["database.mail_root"]).rstrip("/") if "database.mail_root" in db.config \
         else str(db.path)
-    nur = [e for e in treffer
-           if all(str(p).startswith(f"{wurzel}/{KONTO}/") for p in db.find(e["id"]).filenames())]
-    return sorted(nur, key=lambda e: e["datum"])
+
+    def da(e):
+        dateien = [str(p) for p in db.find(e["id"]).filenames()]
+        if not all(p.startswith(f"{wurzel}/{KONTO}/") for p in dateien):
+            return False
+        boxen = {p[len(f"{wurzel}/{KONTO}/"):].rsplit("/", 2)[0].split("/")[-1] for p in dateien}
+        return "All Mail" in boxen and not boxen & {"Trash", "Spam"}
+
+    return sorted(filter(da, treffer), key=lambda e: e["datum"])
 
 
 def verschiebe(m, kandidaten: list, gruppen: list, anzahl: int, trocken: bool, ausgabe=print) -> dict:
     """Bis zu `anzahl` Mails verschieben (trocken: nur prüfen). → Zähler je Ergebnis."""
-    filter_je = {g["name"]: g.get("belegfilter", "streng") for g in gruppen}
+    gruppe_je = {g["name"]: g for g in gruppen}
     if "MOVE" not in m.capabilities:
         raise Abbruch("Server bietet kein MOVE")
     wege = ordner(m)
@@ -145,7 +200,7 @@ def verschiebe(m, kandidaten: list, gruppen: list, anzahl: int, trocken: bool, a
         for uid in uids:
             if erledigt >= anzahl:
                 break
-            grund = pruefe(m, uid, e, filter_je[e["gruppe"]])
+            grund = pruefe(m, uid, e, gruppe_je[e["gruppe"]])
             if grund:
                 zaehle(f"behalten: {grund}")
                 continue
@@ -193,7 +248,11 @@ def lauf(gruppen: list, modus: str, anzahl: int, ausgabe=print) -> int:
         if not kandidaten:
             ausgabe("nichts zu tun")
             return 0
-        m = verbinde()
+        try:
+            m = verbinde()
+        except Exception as e:                  # unbeaufsichtigt: muss im Protokoll stehen
+            protokoll(f"ABBRUCH beim Verbinden: {type(e).__name__}: {e}")
+            raise Abbruch(f"keine Verbindung: {e}") from e
         try:
             zaehler = verschiebe(m, kandidaten, gruppen, anzahl, modus == "pruefen", ausgabe)
         except Exception as e:

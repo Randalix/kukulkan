@@ -3,6 +3,7 @@
 
 Aufruf: casa/tools/test_loeschen.py      (Ende: „alles grün“)
 """
+import imaplib
 import json
 import os
 import subprocess
@@ -129,6 +130,9 @@ class FakeGmail:
 
     def uid(self, befehl, *a):
         self.befehle.append(befehl)
+        if befehl == "SEARCH" and a[1] == "X-GM-THRID":
+            return "OK", [b"7" if any(m.get("meinthread") and str(m.get("thrid")) == a[2]
+                                      for m in self.alle.values()) else b""]
         if befehl == "SEARCH":
             gesucht = a[2].strip('"').removeprefix("rfc822msgid:")
             return "OK", [b" ".join(u for u, m in self.alle.items() if m["id"] == gesucht)]
@@ -136,10 +140,17 @@ class FakeGmail:
             assert "BODY.PEEK" in a[1]
             m = self.alle[a[0]]
             kopf = f"Message-ID: <{m['id']}>\r\nFrom: {m['von']}\r\nSubject: {m['betreff']}\r\n\r\n".encode()
-            meta = f"FLAGS ({m.get('flags', '')}) X-GM-LABELS ({m.get('labels', '')})"
+            u = a[0].decode()
+            datum = imaplib.Time2Internaldate(time.time() - m.get("alter", 200) * 86400)
+            meta = (f"FLAGS ({m.get('flags', '')}) INTERNALDATE {datum} "
+                    f"X-GM-THRID {m.get('thrid', u)} X-GM-LABELS ({m.get('labels', '')})")
+            vor = [z.replace("UIDX", u).encode() for z in m.get("fremd_vor", [])]
+            nach = [z.replace("UIDX", u).encode() for z in m.get("fremd_nach", [])]
             if self.hinten:
-                return "OK", [(b"1 (UID 1 BODY[HEADER] {9}", kopf), f" {meta})".encode()]
-            return "OK", [(f"1 ({meta} UID 1 BODY[HEADER] {{9}}".encode(), kopf), b")"]
+                eigen = [(f"1 (UID {u} BODY[HEADER] {{9}}".encode(), kopf), f" {meta})".encode()]
+            else:
+                eigen = [(f"1 ({meta} UID {u} BODY[HEADER] {{9}}".encode(), kopf), b")"]
+            return "OK", vor + eigen + nach
         if befehl == "MOVE":
             assert not self.readonly and a[1] == '"[Google Mail]/Papierkorb"'
             if self.move_antwort == "OK":
@@ -194,9 +205,113 @@ for was, g in (("ohne MOVE kein Ersatzweg", FakeGmail(faelle, faehig=("IMAP4REV1
 log = tmp / "casa" / "loeschen.log"
 ok(log.stat().st_mode & 0o077 == 0 and "gut@test" in log.read_text(), "Protokoll geschrieben, nur für Joe lesbar")
 
+# ---- Funde aus dem Review ----
+for betreff in ("Ihre Rechnungen für November", "Rechnung_4711.pdf", "Deine Rechnungsdetails",
+                "Bestellung #123 versandt", "Bestellung bestätigt", "Order #123-456 has shipped",
+                "Thank you for your purchase", "Your receipts", "Payment received", "Zahlung erhalten",
+                "Your subscription has been renewed", "Ihre Tickets", "Dein Ticket für die Preview"):
+    ok(bool(lo.BELEG_ENG.search(betreff)), f"enger Filter schützt: {betreff}")
+for betreff in ("Gratis Versand: alles ab 5 € kaufen", "Jetzt Bestellung abschließen und sparen",
+                "Spare 5 € bei Deiner nächsten Bestellung", "Der Rechnungshof rügt Berlin"):
+    ok(not lo.BELEG_ENG.search(betreff), f"enger Filter lässt Werbung durch: {betreff}")
+
+
+def einzeln(**kw):
+    ergebnis = []
+    for hinten in (False, True):
+        g = FakeGmail([srv("x", **kw)], hinten=hinten)
+        ls.verschiebe(g, [kand("x")], gruppen, 9, False, lambda t: None)
+        ergebnis.append(bool(g.papierkorb))
+    return ergebnis
+
+
+ok(einzeln() == [True, True], "Gegenprobe: ohne Auffälligkeit wird verschoben")
+ok(einzeln(alter=1) == [False, False], "neue Mail mit alter Message-ID bleibt")
+ok(einzeln(alter=89) == [False, False], "Frist gilt auch am Server")
+ok(einzeln(meinthread=True, thrid=555) == [False, False], "eigene Antwort nur auf dem Server schützt den Thread")
+ok(einzeln(flags="\\Flagged", fremd_vor=["9 (UID 999 FLAGS (\\Seen))"]) == [False, False],
+   "fremde FETCH-Meldung davor verdeckt die Markierung nicht")
+ok(einzeln(labels="\\Starred", fremd_vor=["9 (UID 999 X-GM-LABELS () FLAGS ())"]) == [False, False],
+   "fremde Labels verdecken den Stern nicht")
+ok(einzeln(fremd_nach=["1 (UID UIDX FLAGS (\\Answered))"]) == [False, False],
+   "spätere Meldung zur selben Mail schützt")
+ok(einzeln(fremd_nach=["9 (UID 999 FLAGS (\\Flagged))"]) == [True, True], "fremde Markierung zählt nicht")
+for grund_ohne in ("UID", "INTERNALDATE", "X-GM-THRID"):
+    g = FakeGmail([srv("x")])
+    echt = g.uid
+
+    def kaputt(befehl, *a, echt=echt, was=grund_ohne):
+        typ, d = echt(befehl, *a)
+        if befehl == "FETCH":
+            d = [(d[0][0].replace(was.encode(), b"?"), d[0][1])] + d[1:]
+        return typ, d
+    g.uid = kaputt
+    ls.verschiebe(g, [kand("x")], gruppen, 9, False, lambda t: None)
+    ok(not g.papierkorb, f"unvollständige Antwort ({grund_ohne} fehlt): nichts verschieben")
+try:
+    schreibe([{"name": "x", "tage": 90, "absender": ["a@b.de"]}] * 2)
+    lo.lade_regeln(regeln)
+    ok(False, "doppelter Gruppenname")
+except ValueError:
+    ok(True, "doppelter Gruppenname abgelehnt")
+
+# TLS: Zertifikat und Servername werden geprüft
+import ssl  # noqa: E402
+gesehen = {}
+
+
+class Stopp(Exception):
+    pass
+
+
+def falsches_ssl(*a, **kw):
+    gesehen.update(kw)
+    raise Stopp
+
+
+(tmp / "mbsyncrc").write_text(f"IMAPStore {GMAIL}-remote\nHost imap.example.org\nUser u\nPassCmd \"echo geheim\"\n")
+ls.idle.MBSYNCRC, echt_ssl, ls.imaplib.IMAP4_SSL = tmp / "mbsyncrc", ls.imaplib.IMAP4_SSL, falsches_ssl
+try:
+    ls.verbinde()
+except Stopp:
+    pass
+ls.imaplib.IMAP4_SSL = echt_ssl
+k = gesehen.get("ssl_context")
+ok(k is not None and k.verify_mode == ssl.CERT_REQUIRED and k.check_hostname, "TLS prüft Zertifikat und Name")
+
 # ---- ganzer Lauf: Auswahl, Tagesgrenze, Sperre ----
 schreibe([{"name": "Newsletter", "tage": 90, "belegfilter": "eng", "absender": ["news@shop.example.org"]}])
-server = FakeGmail([srv(n) for n in ("alt", "betrag", "werbung", "falschinvoice", "riot", "flag", "eigene")])
+allmail = root / GMAIL / "[Google Mail]/All Mail"
+for n in ("alt", "betrag", "werbung", "falschinvoice", "flag", "eigene", "antwort"):
+    quelle = next((root / GMAIL / "INBOX" / "cur").glob(f"*.{n}.test*"))
+    for s in ("cur", "new", "tmp"):
+        (allmail / s).mkdir(parents=True, exist_ok=True)
+    (allmail / "cur" / quelle.name).write_bytes(quelle.read_bytes())
+mail("nurkorb", 100)                                       # liegt nur noch im Papierkorb
+korb = root / GMAIL / "[Google Mail]/Trash" / "cur"
+korb.mkdir(parents=True)
+next((root / GMAIL / "INBOX" / "cur").glob("*.nurkorb.test*")).rename(korb / "1700000000.nurkorb.test:2,")
+mail("auchkorb", 100)                                      # All Mail + Papierkorb
+quelle = next((root / GMAIL / "INBOX" / "cur").glob("*.auchkorb.test*"))
+for ziel in (allmail / "cur", korb):
+    (ziel / quelle.name).write_bytes(quelle.read_bytes())
+subprocess.run(["notmuch", "new"], check=True, capture_output=True)
+vorher = dateien()
+fehlt = []
+
+
+def verbinden_kaputt():
+    raise OSError("Netz weg")
+
+
+ls.verbinde = verbinden_kaputt
+try:
+    ls.lauf(lo.lade_regeln(regeln), "portion", 1, fehlt.append)
+except ls.Abbruch:
+    pass
+ok("ABBRUCH beim Verbinden" in log.read_text(), "Verbindungsfehler steht im Protokoll")
+server = FakeGmail([srv(n) for n in ("alt", "betrag", "werbung", "falschinvoice", "riot", "flag", "eigene",
+                                    "nurkorb", "auchkorb")])
 ls.verbinde = lambda: server
 server.logout = lambda: None
 ok(ls.lauf(lo.lade_regeln(regeln), "taeglich", 2, lambda t: None) == 2 and not server.befehle,

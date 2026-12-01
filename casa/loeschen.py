@@ -36,16 +36,24 @@ BELEG = re.compile(
 # Für reine Newsletter-Adressen ("belegfilter": "eng"): Werbung ist voll von „€“, „Versand“ und
 # „Bestellung“, darum schützt hier nur eine eindeutige Beleg-Formulierung.
 BELEG_ENG = re.compile(
-    r"rechnung\b|rechnungs-?(nr|nummer)|quittung|zahlungsbestätigung|zahlungseingang|"
+    # nicht \b: „Rechnung_4711“ soll zählen; „Rechnungshof“ muss nicht
+    r"rechnung(en)?(?![a-zäöüß])|rechnungs-?(nr|nummer|detail|betrag|kopie|datum|übersicht)|"
+    r"quittung|zahlungsbestätigung|zahlungseingang|zahlung(en)? (erhalten|eingegangen)|"
     r"bestellbestätigung|versandbestätigung|buchungsbestätigung|spendenbescheinigung|"
-    r"spendenquittung|auftragsbestätigung|(deine|ihre) (bestellung|buchung|zahlung)\b|"
-    r"bestell(-?nr|nummer)|\binvoice\b|\breceipt\b|(your|order) (order|confirmation)\b",
+    r"spendenquittung|auftragsbestätigung|(deine|ihre) (bestellung(en)?|buchung(en)?|zahlung(en)?)\b|"
+    r"bestell(-?nr|nummer)|bestellung\s*(#|nr\b|\d)|"
+    r"bestellung\b.{0,20}(bestätigt|versandt|versendet|eingegangen|erhalten)|"
+    r"\b(deine?|ihre?) tickets?\b|\binvoices?\b|\breceipts?\b|\b(your|order) (order|confirmation)\b|"
+    r"\border\s*#|\border\b.{0,30}\b(shipped|confirmed|received)\b|your purchase\b|"
+    r"\bpayment (received|confirmation)\b|subscription\b.{0,20}\brenew",
     re.IGNORECASE)
 FILTER = {"streng": BELEG, "eng": BELEG_ENG}
 
 
 def lade_regeln(pfad: Path) -> list:
     gruppen = json.loads(Path(pfad).read_text(encoding="utf8"))["gruppen"]
+    if len({g["name"] for g in gruppen}) != len(gruppen):
+        raise ValueError("Gruppenname doppelt")     # der Servercheck findet den Filter über den Namen
     for g in gruppen:
         # Eine zu kurze Frist oder ein leerer Absender träfe viel zu viel → lieber abbrechen.
         if int(g["tage"]) < 7:
