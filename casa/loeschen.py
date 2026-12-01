@@ -28,6 +28,16 @@ BELEG = re.compile(
     r"lastschrift|spende|garantie|invoice|receipt|order|payment|paid|purchase|booking|"
     r"refund|shipp|deliver|subscription|abonnement|€|\$\s?\d|\bEUR\b", re.IGNORECASE)
 
+# Für reine Newsletter-Adressen ("belegfilter": "eng"): Werbung ist voll von „€“, „Versand“ und
+# „Bestellung“, darum schützt hier nur eine eindeutige Beleg-Formulierung.
+BELEG_ENG = re.compile(
+    r"rechnung\b|rechnungs-?(nr|nummer)|quittung|zahlungsbestätigung|zahlungseingang|"
+    r"bestellbestätigung|versandbestätigung|buchungsbestätigung|spendenbescheinigung|"
+    r"spendenquittung|auftragsbestätigung|(deine|ihre) (bestellung|buchung|zahlung)\b|"
+    r"bestell(-?nr|nummer)|\binvoice\b|\breceipt\b|(your|order) (order|confirmation)\b",
+    re.IGNORECASE)
+FILTER = {"streng": BELEG, "eng": BELEG_ENG}
+
 
 def lade_regeln(pfad: Path) -> list:
     gruppen = json.loads(Path(pfad).read_text(encoding="utf8"))["gruppen"]
@@ -35,6 +45,8 @@ def lade_regeln(pfad: Path) -> list:
         # Eine zu kurze Frist oder ein leerer Absender träfe viel zu viel → lieber abbrechen.
         if int(g["tage"]) < 7:
             raise ValueError(f"{g['name']}: Frist unter 7 Tagen")
+        if g.get("belegfilter", "streng") not in FILTER:
+            raise ValueError(f"{g['name']}: unbekannter Belegfilter")
         for a in g["absender"]:
             if not re.fullmatch(r"([^\s\"@]+@)?[^\s\"@]+\.[a-z]{2,}", a, re.IGNORECASE):
                 raise ValueError(f"{g['name']}: ungültiger Absender {a!r}")
@@ -64,10 +76,13 @@ def finde(db: notmuch2.Database, gruppen: list, jetzt: float = None):
                 e = dict(gruppe=g["name"], absender=absender, id=m.messageid,
                          betreff=betreff, datum=m.date)
                 tags = set(m.tags)
-                grund = next((n for t, n in SCHUTZ_TAGS.items() if t in tags), None)
+                eng = g.get("belegfilter") == "eng"
+                # `invoice` liegt auf vielen alten Newslettern falsch; dort entscheidet der Betreff.
+                grund = next((n for t, n in SCHUTZ_TAGS.items()
+                              if t in tags and not (eng and t == "invoice")), None)
                 if not grund and m.threadid in eigene_threads:
                     grund = "eigener Thread"
-                if not grund and BELEG.search(betreff):
+                if not grund and FILTER[g.get("belegfilter", "streng")].search(betreff):
                     grund = "Beleg-Wort"
                 if grund:
                     geschuetzt.append(dict(e, grund=grund))

@@ -51,12 +51,18 @@ mail("arbeit", 100)
 mail("antwort", 100)
 mail("eigene", 99, GMAIL, "Re: Angebote",
      extra="In-Reply-To: <antwort@test>\nReferences: <antwort@test>\n")
+mail("werbung", 100, betreff="Gratis Versand: alles ab 5 € kaufen")
+mail("engbeleg", 100, betreff="Deine Bestellung ist unterwegs")
+mail("socialeuro", 40, "no-reply@social.example.org", "Biete Rad für 50 €")
+mail("falschinvoice", 100)
+mail("socialinvoice", 40, "no-reply@social.example.org", "Hallo")
 mail("fremd", 100, "mensch@example.org")
 mail("belegfach", 100, konto=BELEGE)
 mail("riot", 100, konto=RIOT)
 (tmp / "notmuch-config").write_text(f"[database]\npath={root}\n[new]\ntags=\n")
 subprocess.run(["notmuch", "new"], check=True, capture_output=True)
-for tag, n in (("flagged", "flag"), ("work", "arbeit")):
+for tag, n in (("flagged", "flag"), ("work", "arbeit"), ("invoice", "falschinvoice"),
+               ("invoice", "socialinvoice")):
     subprocess.run(["notmuch", "tag", f"+{tag}", "--", f"id:{n}@test"], check=True)
 
 regeln = tmp / "regeln.json"
@@ -66,7 +72,7 @@ def schreibe(gruppen):
     regeln.write_text(json.dumps({"gruppen": gruppen}))
 
 
-schreibe([{"name": "Newsletter", "tage": 90, "absender": ["news@shop.example.org"]},
+schreibe([{"name": "Newsletter", "tage": 90, "belegfilter": "eng", "absender": ["news@shop.example.org"]},
           {"name": "Benachrichtigungen", "tage": 30, "absender": ["social.example.org"]}])
 dateien = lambda: sorted(str(p) for p in root.rglob("*") if p.is_file() and ".notmuch" not in str(p))
 vorher = dateien()
@@ -76,15 +82,18 @@ db.close()
 weg = {e["id"].split("@")[0] for e in treffer}
 grund = {e["id"].split("@")[0]: e["grund"] for e in geschuetzt}
 
-ok(weg == {"alt", "social", "riot"}, f"nur fällige Mails ausgewählt: {sorted(weg)}")
+ok(weg == {"alt", "betrag", "werbung", "social", "riot", "falschinvoice"}, f"nur fällige Mails ausgewählt: {sorted(weg)}")
 ok(grund.get("beleg") == "Beleg-Wort", "Bestellbestätigung bleibt")
-ok(grund.get("betrag") == "Beleg-Wort", "Betrag im Betreff bleibt")
+ok(grund.get("engbeleg") == "Beleg-Wort", "Newsletter: eindeutige Beleg-Formulierung bleibt")
+ok(grund.get("socialeuro") == "Beleg-Wort", "Benachrichtigung: Betrag im Betreff bleibt")
+ok(grund.get("socialinvoice") == "Rechnung", "Benachrichtigung mit invoice-Tag bleibt")
 ok(grund.get("flag") == "markiert", "markierte bleibt")
 ok(grund.get("arbeit") == "Arbeit", "Arbeit bleibt")
 ok(grund.get("antwort") == "eigener Thread", "Thread mit eigener Mail bleibt")
 ok("belegfach" not in weg | set(grund), "Belege-Postfach außen vor")
 for boese in ({"name": "x", "tage": 1, "absender": ["a@b.de"]},
               {"name": "x", "tage": 90, "absender": [""]},
+              {"name": "x", "tage": 90, "absender": ["a@b.de"], "belegfilter": "aus"},
               {"name": "x", "tage": 90, "absender": ["a@b.de or tag:inbox"]}):
     schreibe([boese])
     try:
