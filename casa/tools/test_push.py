@@ -123,6 +123,20 @@ f = mail("Fremd <f@x.example>", "markiert"); nm("new", "--quiet"); nm("tag", "+f
 benachrichtigen.lauf()
 ok(len(eingang) == 1 and entschluesseln(eingang[0])["text"] == "markiert", "markierte Mail wird gemeldet")
 
+print("Absender aus dem Adressbuch")
+eingang.clear()
+buch = tmp / "casa" / "adressbuch"; buch.mkdir()
+(buch / "oma.vcf").write_text("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Oma\r\nitem1.EMAIL;TYPE=INTERNET:Oma.Erna@fam\r\n ilie.example\r\nEND:VCARD\r\n")
+k1 = mail("Oma <oma.erna@familie.example>", "Kuchen"); k2 = mail("Falsch <erna@familie.example>", "ähnlich")
+k3 = mail('"oma.erna@familie.example" <boese@x.example>', "Adresse nur im Namen"); k4 = mail("Oma <oma.erna@familie.example>", "als Spam")
+(buch / "ich.vcf").write_text("BEGIN:VCARD\nEMAIL:joe@example.org\nEND:VCARD\n")
+k5 = mail("Joe <joe@example.org>", "an mich selbst")
+nm("new", "--quiet"); nm("tag", "+newsletter", "--", f"id:{k1}@test or id:{k2}@test or id:{k3}@test or id:{k5}@test"); nm("tag", "+spam", "--", f"id:{k4}@test")
+benachrichtigen.lauf()
+texte = [entschluesseln(e)["text"] for e in eingang]
+ok(texte == ["Kuchen"], f"nur die genaue Adresse, trotz unwichtiger Kategorie; Spam nicht ({texte})")
+nm("tag", "-inbox", "--", f"id:{k4}@test")    # sonst zählt die Kachel unten den Spam mit
+
 print("Viele auf einmal")
 eingang.clear()
 for i in range(6):

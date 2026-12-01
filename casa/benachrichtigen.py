@@ -1,9 +1,10 @@
-"""casa: Benachrichtigung für wichtige neue Mails (Web Push aufs Handy).
+"""casa: Benachrichtigung für wichtige neue Mails und Mails von Kontakten (Web Push aufs Handy).
 
 Läuft im notmuch-post-new-Hook (alle 5 min nach mbsync) und nach dem Nachsortieren.
 Gemeldet wird eine Mail genau einmal, wenn sie
   - im Posteingang liegt, ungelesen ist, nicht von Johannes selbst stammt, kein Spam ist,
-  - in einer wichtigen Kategorie (kategorien.json, „wichtig“) steckt oder markiert ist,
+  - in einer wichtigen Kategorie (kategorien.json, „wichtig“) steckt, markiert ist
+    oder von einer Adresse aus dem Adressbuch kommt (adressbuch.py, jede Kategorie),
   - jünger als 24 h ist (Umsortieren alter Mails löst nichts aus).
 Erster Lauf: merkt sich den Bestand, meldet nichts. Mehr als MAX auf einmal → eine Sammelmeldung.
 
@@ -12,14 +13,17 @@ Log: CASA_CONFIG_DIR/push.log
 """
 import argparse
 import datetime
+import email.utils
 import fcntl
 import re
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 
 import notmuch2
 
+import adressbuch
 import kachel
+import kontakte
 import push
 import regeln
 
@@ -34,10 +38,11 @@ def _log(text: str) -> None:
         f.write(f"{datetime.datetime.now().isoformat(timespec='seconds')} {text}\n")
 
 
-def query() -> str:
-    wichtig = [k["tag"] for k in regeln.kategorien() if regeln.ist_wichtig(k)]
-    teile = " or ".join([f"tag:{t}" for t in wichtig] + ["tag:flagged"])
-    return f"tag:inbox and tag:unread and not tag:sent and not tag:spam and ({teile}) and {FENSTER}"
+BASIS = f"tag:inbox and tag:unread and not tag:sent and not tag:spam and {FENSTER}"
+
+
+def wichtig_tags() -> Set[str]:
+    return {k["tag"] for k in regeln.kategorien() if regeln.ist_wichtig(k)} | {"flagged"}
 
 
 def _name(von: str) -> str:
@@ -45,12 +50,22 @@ def _name(von: str) -> str:
     return (m.group(1) if m else (von or "")).strip() or "Unbekannt"
 
 
+def _adresse(m) -> str:
+    try:
+        return email.utils.parseaddr(m.header("from") or "")[1].lower()
+    except LookupError:     # Mail ohne From
+        return ""
+
+
 def kandidaten() -> List[Dict[str, Any]]:
+    wichtig, bekannt = wichtig_tags(), adressbuch.adressen() - kontakte.eigene()
     db = notmuch2.Database()
     try:
+        # Absender hier genau vergleichen: notmuch from: vergleicht nur Wortfolgen.
         return [{"id": m.messageid, "thread": m.threadid, "von": _name(m.header("from") or ""),
                  "betreff": (m.header("subject") or "(ohne Betreff)").strip()}
-                for m in db.messages(query(), sort=notmuch2.Database.SORT.OLDEST_FIRST)]
+                for m in db.messages(BASIS, sort=notmuch2.Database.SORT.OLDEST_FIRST)
+                if wichtig & set(m.tags) or _adresse(m) in bekannt]
     finally:
         db.close()
 

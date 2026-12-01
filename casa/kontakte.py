@@ -35,7 +35,7 @@ def _adressen(output: str, query: str) -> List[Dict[str, Any]]:
     return json.loads(r.stdout or "[]")
 
 
-def _eigene() -> set:
+def eigene() -> set:
     eig = set()
     for k in ("user.primary_email", "user.other_email"):
         r = subprocess.run(["notmuch", "config", "get", k], capture_output=True, text=True)
@@ -45,12 +45,12 @@ def _eigene() -> set:
 
 def aufbauen() -> int:
     """Liste neu schreiben → Anzahl Kontakte."""
-    eigene = _eigene()
+    selbst = eigene()
     je: Dict[str, Dict[str, Any]] = {}
     for output, query, feld in (("recipients", "tag:sent", "gesendet"), ("sender", EMPFANGEN_Q, "empfangen")):
         for a in _adressen(output, query):
             adr = (a.get("address") or "").strip().lower()
-            if "@" not in adr or adr in eigene:
+            if "@" not in adr or adr in selbst:
                 continue
             k = je.setdefault(adr, {"name": "", "adresse": adr, "gesendet": 0, "empfangen": 0})
             k[feld] += int(a.get("count") or 0)
