@@ -124,7 +124,7 @@ def create_app():
 
     # ---- Aktualisieren bei aktiver Nutzung: Stempel für die Oberfläche, Abholen höchstens 1×/min ----
     ABHOLEN = os.getenv("CASA_ABHOLEN", "systemctl --user start --no-block mbsync.service").split()
-    ABHOLEN_ABSTAND = int(os.getenv("CASA_ABHOLEN_ABSTAND", "60"))
+    ABHOLEN_ABSTAND = int(os.getenv("CASA_ABHOLEN_ABSTAND", "300"))
     abgeholt = {"zeit": 0.0}
 
     @app.route("/casa/api/stand")
