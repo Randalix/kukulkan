@@ -1,9 +1,13 @@
-"""casa: alte Newsletter und Benachrichtigungen finden (Stufe 1: nur Probelauf, ändert nichts).
+"""casa: alte Newsletter und Benachrichtigungen finden und bei Gmail in den Papierkorb verschieben.
 
 Ausgewählt wird nur, was in der Absenderliste (loeschregeln.json) steht und älter als die
-Frist der Gruppe ist. Die Datenbank wird nur lesend geöffnet.
+Frist der Gruppe ist. Die Datenbank wird nur lesend geöffnet. Ohne Schalter: nur Probelauf.
 
-Aufruf:  python -m loeschen [--regeln DATEI] [--beispiele N]   (Arbeitsverzeichnis casa/)
+Aufruf (Arbeitsverzeichnis casa/):
+  python -m loeschen [--regeln DATEI] [--beispiele N]   Bericht über alle Kandidaten
+  python -m loeschen --pruefen N      bis zu N auf dem Server prüfen, nichts ändern
+  python -m loeschen --portion N      bis zu N verschieben (Altbestand, älteste zuerst)
+  python -m loeschen --taeglich N     alle fälligen verschieben; mehr als N → nichts tun
 """
 import argparse
 import collections
@@ -131,8 +135,19 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--regeln", default=str(CONFIG / "loeschregeln.json"))
     ap.add_argument("--beispiele", type=int, default=3)
+    art = ap.add_mutually_exclusive_group()
+    for name in ("pruefen", "portion", "taeglich"):
+        art.add_argument(f"--{name}", type=int, metavar="N")
     a = ap.parse_args(argv)
     gruppen = lade_regeln(Path(a.regeln))
+    for name in ("pruefen", "portion", "taeglich"):
+        if getattr(a, name) is not None:
+            import loeschen_server       # erst hier: importiert selbst dieses Modul
+            try:
+                return loeschen_server.lauf(gruppen, name, getattr(a, name))
+            except loeschen_server.Abbruch as e:
+                print(f"ABBRUCH: {e}", file=sys.stderr)
+                return 2
     db = notmuch2.Database()          # nur lesend
     try:
         print(bericht(*finde(db, gruppen), beispiele=a.beispiele))
@@ -142,4 +157,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("loeschen", sys.modules[__name__])   # `-m loeschen`: nicht doppelt laden
     sys.exit(main())
