@@ -117,15 +117,15 @@ class FakeGmail:
     def __init__(self, mails, faehig=("IMAP4REV1", "MOVE"), move="OK", hinten=False):
         self.alle = {str(i).encode(): dict(m) for i, m in enumerate(mails, 1)}
         self.capabilities, self.move_antwort, self.hinten = faehig, move, hinten
-        self.papierkorb, self.befehle, self.readonly = [], [], None
+        self.papierkorb, self.befehle, self.readonly, self.box = [], [], None, None
 
     def list(self):
         return "OK", [b'(\\HasNoChildren) "/" "INBOX"', b'(\\All \\HasNoChildren) "/" "[Google Mail]/Alle"',
                       b'(\\HasNoChildren \\Trash) "/" "[Google Mail]/Papierkorb"']
 
     def select(self, box, readonly=False):
-        assert box == '"[Google Mail]/Alle"'
-        self.readonly = readonly
+        assert box in ('"[Google Mail]/Alle"', '"[Google Mail]/Papierkorb"')
+        self.box, self.readonly = box, readonly
         return "OK", [b"1"]
 
     def uid(self, befehl, *a):
@@ -135,6 +135,8 @@ class FakeGmail:
                                       for m in self.alle.values()) else b""]
         if befehl == "SEARCH":
             gesucht = a[2].strip('"').removeprefix("rfc822msgid:")
+            if self.box == '"[Google Mail]/Papierkorb"':
+                return "OK", [b"1" if gesucht in self.papierkorb else b""]
             return "OK", [b" ".join(u for u, m in self.alle.items() if m["id"] == gesucht)]
         if befehl == "FETCH":
             assert "BODY.PEEK" in a[1]
@@ -152,10 +154,10 @@ class FakeGmail:
                 eigen = [(f"1 ({meta} UID {u} BODY[HEADER] {{9}}".encode(), kopf), b")"]
             return "OK", vor + eigen + nach
         if befehl == "MOVE":
-            assert not self.readonly and a[1] == '"[Google Mail]/Papierkorb"'
-            if self.move_antwort == "OK":
+            assert not self.readonly and self.box == '"[Google Mail]/Alle"' and a[1] == '"[Google Mail]/Papierkorb"'
+            if self.move_antwort in ("OK", "NO-aber-verschoben"):
                 self.papierkorb.append(self.alle.pop(a[0])["id"])
-            return self.move_antwort, [b""]
+            return ("OK" if self.move_antwort == "OK" else "NO"), [b"System Error (Failure)"]
         raise AssertionError(befehl)
 
 
@@ -202,6 +204,11 @@ for was, g in (("ohne MOVE kein Ersatzweg", FakeGmail(faelle, faehig=("IMAP4REV1
         ok(False, was)
     except ls.Abbruch:
         ok(not g.papierkorb and g.befehle.count("MOVE") <= ls.MAX_FEHLER, was)
+# Gmail meldet „System Error“, hat aber verschoben: kein Fehler, kein Abbruch
+g = FakeGmail([srv(f"f{i}") for i in range(9)], move="NO-aber-verschoben")
+z = ls.verschiebe(g, [kand(f"f{i}") for i in range(9)], gruppen, 9, False, lambda t: None)
+ok(len(g.papierkorb) == 9 and z == {"verschoben (trotz Fehlermeldung)": 9} and g.box == '"[Google Mail]/Alle"',
+   f"Fehlalarm von Gmail zählt nicht als Fehler: {z}")
 log = tmp / "casa" / "loeschen.log"
 ok(log.stat().st_mode & 0o077 == 0 and "gut@test" in log.read_text(), "Protokoll geschrieben, nur für Joe lesbar")
 

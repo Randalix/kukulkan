@@ -104,6 +104,16 @@ def eigener_thread(m, thread: str) -> bool:
     return bool(daten and daten[0] and daten[0].split())
 
 
+def im_papierkorb(m, wege: dict, message_id: str, trocken: bool) -> bool:
+    """Liegt die Mail jetzt im Papierkorb? Gmail meldet bei `MOVE` gelegentlich „System Error“,
+    obwohl verschoben wurde (so beobachtet am 01.12.: 4 von 158). Danach wieder „Alle Nachrichten“."""
+    m.select(wege["Trash"], readonly=True)
+    try:
+        return bool(suche(m, message_id))
+    finally:
+        m.select(wege["All"], readonly=trocken)
+
+
 def pruefe(m, uid, e: dict, gruppe: dict, jetzt: float = None):
     """Prüft einen Treffer auf dem Server → None (darf weg) oder der Grund, ihn zu behalten."""
     typ, daten = m.uid("FETCH", uid, "(UID FLAGS INTERNALDATE X-GM-LABELS X-GM-THRID "
@@ -216,6 +226,10 @@ def verschiebe(m, kandidaten: list, gruppen: list, anzahl: int, trocken: bool, a
             if typ == "OK":
                 erledigt += 1
                 zaehle("verschoben")
+            elif im_papierkorb(m, wege, e["id"], trocken) and not suche(m, e["id"]):
+                erledigt += 1
+                zaehle("verschoben (trotz Fehlermeldung)")
+                protokoll(f"Fehlermeldung {typ} {antwort}, aber verschoben <{e['id']}>")
             else:
                 fehler += 1
                 zaehle("FEHLER")
