@@ -196,17 +196,19 @@ class Holer(threading.Thread):
 
     def __init__(self, kanal: str):
         super().__init__(daemon=True)
-        self.kanal, self.anstehend, self.grund = kanal, threading.Event(), ""
+        self.kanal, self.anstehend, self.grund, self._sperre = kanal, threading.Event(), "", threading.Lock()
 
     def melden(self, grund: str) -> None:
-        self.grund = self.grund or grund
-        self.anstehend.set()
+        with self._sperre:
+            self.grund = self.grund or grund
+            self.anstehend.set()
 
     def run(self):
         while True:
             self.anstehend.wait()
-            self.anstehend.clear()
-            grund, self.grund = self.grund, ""
+            with self._sperre:
+                self.anstehend.clear()
+                grund, self.grund = self.grund, ""
             try:
                 abholen(self.kanal, grund)
             except Exception as e:
@@ -258,12 +260,14 @@ def nachschauen(kanal: str, konto: dict, holer: Holer) -> None:
         try:
             imap = Imap(konto)
             imap.anmelden(konto["user"], passwort(konto))   # EXAMINE: nur lesend
+            seit = time.monotonic()
             while True:
                 n = uidnext(imap)
                 if letzte is not None and n > letzte:
                     holer.melden("nachschauen")
                 letzte = n
-                abstand = NACHSCHAUEN_TAKT                  # Erfolg: Abstand zurück
+                if time.monotonic() - seit >= 3 * NACHSCHAUEN_TAKT:
+                    abstand = NACHSCHAUEN_TAKT              # Verbindung hält: Abstand zurück (sonst Dauer-Anmelden)
                 time.sleep(NACHSCHAUEN_TAKT)
         except Exception as e:
             log(f"{kanal}: nachschauen: {e} – neuer Versuch in {abstand:.1f} s")

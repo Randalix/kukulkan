@@ -18,7 +18,7 @@ for n in ('mbsync', 'notmuch'): (tmp / n).chmod(0o755)
 
 srv = socket.socket(); srv.bind(('127.0.0.1', 0)); srv.listen()
 befehle, melden, trennen = [], threading.Event(), threading.Event()
-uid, status_fehler = [100], threading.Event()
+uid, status_fehler, ohne_uidnext = [100], threading.Event(), threading.Event()
 def bedienen(c):
     f = c.makefile('rb'); sag = lambda t: c.sendall(t.encode() + b'\r\n')
     sag('* OK fake')
@@ -28,6 +28,7 @@ def bedienen(c):
         marke, rest = z.split(' ', 1); befehle.append(rest)
         if rest.startswith('STATUS'):
             if status_fehler.is_set(): sag(f'{marke} NO nicht jetzt')
+            elif ohne_uidnext.is_set(): sag('* STATUS INBOX (MESSAGES 3)'); sag(f'{marke} OK')
             else: sag(f'* STATUS INBOX (UIDNEXT {uid[0]})'); sag(f'{marke} OK')
             continue
         if rest != 'IDLE': sag(f'{marke} OK'); continue
@@ -85,6 +86,19 @@ try:
     ok(abstaende[:4] == [0.3, 0.6, 1.2, 1.2], f'Abstände 0,3 → 0,6 → 1,2 (Grenze) ({abstaende[:4]})')
     status_fehler.clear()
     ok(bis(lambda: len(zeilen('notmuch.log')) == n + 2, 8), 'nach der Erholung: die in der Lücke gekommene Mail wird geholt')
+    # Abstand springt nach einer haltenden Verbindung (>= 3 Takte) auf den Takt zurück; fallende UIDNEXT löst nichts aus
+    n = len(zeilen('notmuch.log')); uid[0] -= 5; time.sleep(1.5)
+    ok(len(zeilen('notmuch.log')) == n, 'fallende UIDNEXT (UIDVALIDITY-Wechsel) → kein Abruf')
+    uid[0] += 6
+    ok(bis(lambda: len(zeilen('notmuch.log')) == n + 1, 3), 'danach steigende UIDNEXT → wieder Abruf')
+    ohne_uidnext.set(); vor = (tmp / 'aus.log').read_text().count('nachschauen:')
+    ok(bis(lambda: (tmp / 'aus.log').read_text().count('kein UIDNEXT') >= 1, 5), 'Antwort ohne UIDNEXT → Fehler geloggt, nicht stillschweigend')
+    ohne_uidnext.clear(); time.sleep(3)
+    spaeter = [float(x) for x in __import__('re').findall(r'nachschauen: .* neuer Versuch in ([\d.]+) s', (tmp / 'aus.log').read_text())]
+    ok(spaeter[-1] <= 1.2, f'Abstand bleibt unter der Grenze ({spaeter[-3:]})')
+    grund = __import__('re').findall(r'indexiert nach [\d.]+ s \[(\w+)\]', (tmp / 'aus.log').read_text())
+    ok({'verbunden', 'idle', 'nachschauen'} <= set(grund), f'Log nennt den Auslöser ({sorted(set(grund))})')
+    ok('mbsync gesperrt' in (tmp / 'aus.log').read_text() and 'notmuch-Sperre' in (tmp / 'aus.log').read_text(), 'Log trennt Sperre, Holen und Indexieren')
     erlaubt = ('LOGIN ', 'EXAMINE INBOX', 'STATUS INBOX (UIDNEXT)', 'IDLE', 'DONE')
     ok(all(b.startswith(erlaubt) for b in befehle), f'nur lesende Befehle ({sorted({b.split()[0] for b in befehle})})')
 finally:

@@ -43,19 +43,48 @@ def verbinden(konto: dict):
     return imap
 
 
-def messen(lauf: str, nr: int, konto: dict, abfragen: bool) -> dict:
+def eigene_uids(treffer: list, kopf: str, mids: set) -> list:
+    """Nur UIDs, deren Message-ID exakt `latenztest-<32 hex>@riotpixels.de` ist und in `mids` steht."""
+    eigene = []
+    for u in treffer:
+        teil = re.search(rf"UID {u}\b.*?(?=\* \d+ FETCH|\Z)", kopf, re.S)
+        gefunden = re.search(r"Message-ID: <(latenztest-[0-9a-f]{32}@riotpixels\.de)>", teil.group(0) if teil else "", re.I)
+        if gefunden and gefunden.group(1) in mids:
+            eigene.append(u)
+    return eigene
+
+
+def messen(lauf: str, nr: int, konto: dict, abfragen: bool, mids: set) -> dict:
     mid = f"latenztest-{uuid.uuid4().hex}@riotpixels.de"
     m = EmailMessage()
     m["From"], m["To"], m["Subject"] = VON, AN, f"Zustelltest {lauf} {nr}"
     m["Date"], m["Message-ID"] = email.utils.formatdate(localtime=True), f"<{mid}>"
     m.set_content("Automatischer Test (messen_zustellung.py): Zustellzeit bis in die Mail-App. Wird aufgeräumt.\n")
-    imap = verbinden(konto) if abfragen else None
+    mids.add(mid)                                   # vor dem Senden merken: Aufräumen findet auch Abgebrochenes
+    imap = None
+    try:
+        imap = verbinden(konto) if abfragen else None   # vor dem Senden anmelden: die Anmeldezeit zählt nicht mit
+    except Exception as e:
+        print(f"Abfrage-Verbindung nicht möglich ({e}), messe nur den Index", flush=True)
     t0 = time.time()
     r = subprocess.run(["msmtp", "-a", VON, AN], input=m.as_bytes(), capture_output=True, timeout=90)
     z = {"nr": nr, "mid": mid, "gesendet": time.strftime("%H:%M:%S", time.localtime(t0)), "smtp": round(time.time() - t0, 1)}
     if r.returncode:
         z["fehler"] = f"msmtp rc={r.returncode} {r.stderr.decode(errors='replace')[-200:]}"
+        if imap:
+            imap.schliessen()
         return z
+    try:
+        _warten(z, mid, t0, konto, imap)
+    except Exception as e:
+        z["fehler"] = f"{type(e).__name__}: {e}"
+    finally:
+        if imap:
+            imap.schliessen()
+    return z
+
+
+def _warten(z: dict, mid: str, t0: float, konto: dict, imap) -> None:
     nachste = 0.0
     while time.time() - t0 < LIMIT and "index" not in z:
         if imap and "postfach" not in z and time.time() >= nachste:
@@ -66,18 +95,16 @@ def messen(lauf: str, nr: int, konto: dict, abfragen: bool) -> dict:
                     z["postfach"] = round(time.time() - t0, 1)
             except Exception:
                 imap.schliessen()
-                imap = verbinden(konto)
+                imap = None                  # Abfrage fällt aus: für diese Mail kein „postfach“-Wert, Index wird weiter gemessen
         if nm("count", f"id:{mid}") != "0":
             z["index"] = round(time.time() - t0, 1)
             dateien = nm("search", "--output=files", f"id:{mid}").splitlines()
-            z["datei"] = round(min(os.stat(f).st_ctime for f in dateien) - t0, 1)
+            if dateien:
+                z["datei"] = round(min(os.stat(f).st_ctime for f in dateien) - t0, 1)
         else:
             time.sleep(0.25)
-    if imap:
-        imap.schliessen()
     if "index" not in z:
         z["fehler"] = f"nicht im Index nach {LIMIT} s"
-    return z
 
 
 def aufraeumen(lauf: str, mids: set, konto: dict) -> int:
@@ -90,13 +117,7 @@ def aufraeumen(lauf: str, mids: set, konto: dict) -> int:
         if not treffer:
             return 0
         kopf = "\n".join(imap.befehl("UID FETCH " + ",".join(treffer) + " (UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"))
-        eigene = []
-        for u in treffer:                                 # je UID prüfen, nicht nur zählen
-            teil = re.search(rf"UID {u}\b.*?(?=\* \d+ FETCH|\Z)", kopf, re.S)
-            block = teil.group(0) if teil else ""
-            gefunden = re.search(r"Message-ID: <(latenztest-[0-9a-f]{32}@riotpixels\.de)>", block, re.I)
-            if gefunden and gefunden.group(1) in mids:
-                eigene.append(u)
+        eigene = eigene_uids(treffer, kopf, mids)         # je UID prüfen, nicht nur zählen
         if not eigene:
             return 0
         imap.befehl("CAPABILITY")
@@ -117,16 +138,15 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     konto = idle.konten(idle.MBSYNCRC.read_text(), [AN])[AN]
     lauf = time.strftime("%m%d-%H%M") + "-" + uuid.uuid4().hex[:4]
-    erg = []
+    erg, mids = [], set()
     try:
         for i in range(1, a.anzahl + 1):
             if i > 1:
                 time.sleep(a.pause + (uuid.uuid4().int % 30))
-            z = messen(lauf, i, konto, not a.ohne_abfrage)
+            z = messen(lauf, i, konto, not a.ohne_abfrage, mids)
             erg.append(z)
             print(json.dumps({k: v for k, v in z.items() if k != "mid"}, ensure_ascii=False), flush=True)
     finally:
-        mids = {z["mid"] for z in erg}
         if not a.behalten and mids:
             try:
                 print(f"aufgeräumt: {aufraeumen(lauf, mids, konto)} von {len(mids)} Testmails → Papierkorb", flush=True)
