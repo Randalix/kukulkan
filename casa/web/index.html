@@ -310,8 +310,8 @@
   .kopf-ic { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--linie); border-radius: 999px; background: none; color: inherit; font-size: 16px; padding: 0; flex: none; cursor: pointer; }
   .kopf-ic[hidden] { display: none; }
   /* Desktop: Filterleiste (Ansicht, Themen) hinter der Lupe oben (Joe 28.11.) */
-  /* … ebenso das Suchfeld über der Liste; Neue Mail steht dafür oben (✎) */
-  @media (min-width: 761px) { body:not(.filter-offen) #filter, body:not(.filter-offen) #liste > .kopf { display: none; } #liste > .kopf #neu { display: none; } }
+  /* Suchfeld über der Liste nur auf Abruf mit „/“ (Joe 02.12.: „die notmuch filter leiste über der übersicht brauche ich nicht“); Neue Mail steht oben (✎) */
+  @media (min-width: 761px) { body:not(.filter-offen) #filter, body:not(.suche-offen) #liste > .kopf { display: none; } #liste > .kopf #neu { display: none; } }
   .kopf-ic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .kopf-ic.aktiv, .kopf-ic[aria-pressed="true"] { border-color: var(--akzent); color: var(--akzent); }
   #glocke[aria-pressed="true"] svg path:first-child { fill: currentColor; fill-opacity: .25; }
@@ -1387,9 +1387,9 @@ if (STAND_TAKT > 0) {
   standPruefen();
 }
 
-/* Handy: Suchzeile nur auf Abruf (Lupe), schließt beim Verlassen des Feldes und mit Esc */
+/* Suchzeile nur auf Abruf (Handy: Lupe, Desktop: „/“), schließt beim Verlassen des Feldes und mit Esc */
 function sucheAuf(auf) {
-  document.body.classList.toggle('suche-offen', auf); $('#such-auf').setAttribute('aria-expanded', auf);
+  document.body.classList.toggle('suche-offen', auf); if (schmal.matches) $('#such-auf').setAttribute('aria-expanded', auf);
   if (auf) { if (document.body.dataset.ansicht !== 'liste') $('#reiter [data-ansicht="liste"]')?.click(); $('#suche').focus(); $('#suche').select(); }
 }
 function filterAuf(auf) {
@@ -1401,8 +1401,8 @@ $('#such-auf').addEventListener('click', () => schmal.matches ? sucheAuf(!docume
 const lupeZiel = () => $('#such-auf').setAttribute('aria-controls', schmal.matches ? 'suche' : 'filter');
 schmal.addEventListener('change', lupeZiel); lupeZiel();
 try { if (localStorage.getItem('filter-offen')) filterAuf(true); } catch { }
-$('#suche').addEventListener('blur', () => { if (schmal.matches) setTimeout(() => { if (document.activeElement !== $('#suche') && document.activeElement !== $('#such-auf')) sucheAuf(false); }, 150); });
-$('#suche').addEventListener('keydown', e => { if (e.key === 'Escape' && schmal.matches) { e.stopPropagation(); $('#suche').blur(); sucheAuf(false); } });
+$('#suche').addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== $('#suche') && document.activeElement !== $('#such-auf')) sucheAuf(false); }, 150); });
+$('#suche').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); $('#suche').blur(); sucheAuf(false); } });
 $('#antworten').addEventListener('click', () => { if (!$('#antwort').hidden) $('#antwort-text').focus(); else { const m = letzteMail(); if (m) schreiben(m); } });
 $('#archivieren').addEventListener('click', () => aktion([zustand.thread], 'archiv'));
 $('#unwichtig-knopf').addEventListener('click', () => sortierDialog([zustand.thread]));
@@ -1651,7 +1651,7 @@ addEventListener('keydown', e => {
   else if (e.key === '-') { e.preventDefault(); sortierDialog(ziel); }
   else if (e.key === 'U') { aktion(ziel, 'ungelesen'); }
   else if (e.key === 'Escape') { if (zustand.auswahl.size) auswahlLeeren(); else if (!schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); }
-  else if (e.key === '/') { e.preventDefault(); if (vollLesen()) setModus('uebersicht'); if (schmal.matches) sucheAuf(true); else { filterAuf(true); $('#suche').focus(); $('#suche').select(); } }
+  else if (e.key === '/') { e.preventDefault(); if (vollLesen()) setModus('uebersicht'); sucheAuf(true); }
   else if (e.key === 'r' && zustand.thread && !$('#antwort').hidden) { e.preventDefault(); $('#antwort-text').focus(); }
   else if (e.key === 's') { e.preventDefault(); sortieren(); }
   else if (e.key === 'a') { e.preventDefault(); kiOeffnen(); $('#ki-text').focus(); }
