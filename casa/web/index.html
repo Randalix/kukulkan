@@ -202,6 +202,10 @@
   .schreiben input, .schreiben textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); }
   .schreiben textarea { flex: 1; min-height: 260px; resize: none; font: 15px/1.45 var(--sans); }
   .schreiben .hinweis { font-size: 12px; color: var(--leise); }
+  .schreiben select, .antwort-kopf select { padding: 6px 8px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); color: var(--text); font-size: 13px; max-width: 100%; }
+  .antwort-kopf select { padding: 2px 6px; font-size: 12px; }
+  .schreiben fieldset { display: contents; }
+  .schreiben[data-sendet] input, .schreiben[data-sendet] textarea, .antwort[data-sendet] textarea { opacity: .55; }
   /* Kontakt-Vorschläge unter An/Cc */
   .kfeld { position: relative; min-width: 0; }
   .kvor { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none;
@@ -365,7 +369,7 @@
 <header class="casa-leiste">
   <a class="casa-zurueck" href="https://casapicante.duckdns.org/">‹ Start</a>
   <span class="casa-titel">Mail</span>
-  <span class="nurlesen" id="nurlesen" hidden title="Senden ist noch gesperrt">Senden aus</span>
+  <span class="nurlesen" id="nurlesen" hidden title="Senden ist aus (CASA_SENDEN=0)">Senden aus</span>
   <button class="knopf nur-schmal-mittel" id="ki-auf" type="button" aria-controls="ki">✦ Assistent</button>
   <button class="kopf-ic" id="glocke" type="button" hidden aria-pressed="false" title="Benachrichtigungen für wichtige neue Mails"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg></button>
   <button class="kopf-ic" id="such-auf" type="button" aria-label="Suchen und Filter" title="Suchen und Filter" aria-expanded="false" aria-controls="suche"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
@@ -427,7 +431,7 @@
       </div>
     </div>
     <form class="antwort" id="antwort" hidden aria-label="Antworten">
-      <div class="antwort-kopf"><span id="antwort-an"></span><button class="knopf klein" type="button" id="antwort-gross" title="Großer Editor mit Cc, Betreff und Zitat">⤢</button></div>
+      <div class="antwort-kopf"><span id="antwort-an"></span><select id="antwort-von" aria-label="Absender" title="Absender"></select><button class="knopf klein" type="button" id="antwort-gross" title="Großer Editor mit Cc, Betreff und Zitat">⤢</button></div>
       <textarea id="antwort-text" data-casa-diktat="#antwort .antwort-leiste" rows="1" placeholder="Antworten …" aria-label="Antwort"></textarea>
       <div class="antwort-leiste">
         <button class="knopf" type="button" id="antwort-ki" title="Entwurf vom lokalen Modell">✦ Entwurf</button>
@@ -584,7 +588,7 @@ const initial = s => (name(s) || '?').trim().charAt(0).toUpperCase();
 async function ladeMeta() {
   try {
     const m = zustand.meta = await api('/casa/api/meta');
-    $('#nurlesen').hidden = !m.nurLesen;
+    $('#nurlesen').hidden = m.senden === true;
     const box = $('#suchen'); box.replaceChildren();
     for (const s of m.suchen) box.append(el('button', { class: 'chip', type: 'button', 'data-query': s.query, 'aria-pressed': s.query === zustand.query, onclick: () => suche(s.query) },
       s.name, s.anzahl ? el('span', { class: 'n' }, s.anzahl) : null));
@@ -1107,26 +1111,78 @@ function nachricht(m, offen) {
   return d;
 }
 
-/* ---------- Schreiben (Oberfläche; Senden folgt nach der Backend-Härtung) ---------- */
-function schreiben(basis) {
+/* ---------- Schreiben + Senden (/casa/api/senden, vorher 10 s Rückgängig) ---------- */
+const sendenAn = () => zustand.meta?.senden === true;
+// Absender-Vorwahl: Antwort → Konto, an das die Mail ging (bei eigener Mail deren Absender); neu → erstes Konto (Gmail)
+function absenderFuer(basis) {
+  const ab = zustand.meta?.absender || [];
+  if (basis) {
+    const kopf = [basis.from, ...(basis.to || []), ...(basis.cc || []), basis.delivered_to || ''].join(' ').toLowerCase();
+    const k = ab.find(k => kopf.includes(k.email.toLowerCase()));
+    if (k) return k.email;
+  }
+  return ab[0]?.email || '';
+}
+function absenderOptionen(sel, wert) {
+  sel.replaceChildren(...(zustand.meta?.absender || []).map(k => el('option', { value: k.email, selected: k.email === wert }, k.email)));
+  sel.value = wert;
+  return sel;
+}
+let senden_laeuft = null;   // { abbrechen } während der Rückgängig-Frist
+function sendeVerzoegert(daten, { gesperrt, fertig, zurueck }) {
+  if (senden_laeuft) { toast('Es wird gerade schon gesendet – kurz warten'); return; }
+  let rest = zustand.meta?.sendenVerzoegerung ?? 10;
+  gesperrt(true);
+  const zeig = () => toast(`Wird gesendet an ${daten.an.split(/,\s*/).map(a => name(a) || a).join(', ')} … ${rest} s`, [['Rückgängig', abbrechen]], 1500);
+  const uhr = setInterval(() => { rest -= 1; if (rest > 0) zeig(); else { clearInterval(uhr); los(); } }, 1000);
+  function abbrechen() { clearInterval(uhr); senden_laeuft = null; gesperrt(false); zurueck?.(); toast('Nicht gesendet – Entwurf ist wieder da'); }
+  async function los() {
+    senden_laeuft = { abbrechen: () => { } };   // ab hier nicht mehr rückgängig
+    toast('Sende …', [], 60000);
+    try { const r = await post('/casa/api/senden', daten); senden_laeuft = null; gesperrt(false); fertig(r); toast(r.warnung || 'Gesendet'); }
+    catch (e) { senden_laeuft = null; gesperrt(false); zurueck?.(); toast('Nicht gesendet: ' + e.message, [], 12000); }
+  }
+  senden_laeuft = { abbrechen };
+  if (rest <= 0) { clearInterval(uhr); los(); } else zeig();
+}
+function schreiben(basis, vorlage = null) {
   zustand.schreiben = basis ? basis.notmuch_id : 'neu';
   const re = basis ? (/^re:/i.test(basis.subject || '') ? basis.subject : 'Re: ' + (basis.subject || '')) : '';
   const zitat = basis ? '\n\n' + (name(basis.from) || basis.from) + ' schrieb:\n' + (basis.body['text/plain'] || '').split('\n').map(z => '> ' + z).join('\n') : '';
+  const v = vorlage || { von: absenderFuer(basis), an: basis ? antwortAn(basis) : '', cc: '', betreff: re, text: zitat };
   $('#mail-titel').textContent = basis ? re : 'Neue Mail';
   $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
-  const gesperrt = zustand.meta?.nurLesen !== false;
-  $('#mail-scroll').replaceChildren(el('form', { class: 'schreiben', id: 'schreiben', onsubmit: e => e.preventDefault() },
-    el('label', {}, 'An', kontaktFeld('to', basis ? antwortAn(basis) : '')),
-    el('label', {}, 'Cc', kontaktFeld('cc', '')),
-    el('label', {}, 'Betreff', el('input', { name: 'subject', type: 'text', value: re })),
-    (() => { const t = el('textarea', { name: 'body' }); t.value = zitat; return t; })(),
+  const aus = !sendenAn();
+  const thread = zustand.thread;
+  const form = el('form', { class: 'schreiben', id: 'schreiben' },
+    el('fieldset', {},
+      el('label', {}, 'Von', absenderOptionen(el('select', { name: 'von' }), v.von)),
+      el('label', {}, 'An', kontaktFeld('to', v.an)),
+      el('label', {}, 'Cc', kontaktFeld('cc', v.cc)),
+      el('label', {}, 'Betreff', el('input', { name: 'subject', type: 'text', value: v.betreff })),
+      (() => { const t = el('textarea', { name: 'body' }); t.value = v.text; return t; })()),
     el('div', { class: 'umschalter' },
-      el('button', { class: 'knopf primaer', type: 'submit', disabled: gesperrt, title: gesperrt ? 'Senden ist im Nur-Lesen-Modus aus' : null }, 'Senden'),
+      el('button', { class: 'knopf primaer', type: 'submit', disabled: aus, title: aus ? 'Senden ist aus' : 'Strg+Enter' }, 'Senden'),
       el('button', { class: 'knopf', type: 'button', onclick: () => zustand.thread ? oeffne(zustand.thread, false) : leer() }, 'Verwerfen')),
-    gesperrt ? el('p', { class: 'hinweis' }, 'Senden ist noch gesperrt, bis das Backend abgesichert ist.') : null));
+    el('p', { class: 'hinweis', id: 'schreiben-hinweis' }, aus ? 'Senden ist aus.' : `Nach dem Klick ${zustand.meta?.sendenVerzoegerung ?? 10} s Zeit für „Rückgängig“.`));
+  const f = form.elements;
+  const daten = () => ({ von: f.von.value, an: f.to.value.trim().replace(/,\s*$/, ''), cc: f.cc.value.trim().replace(/,\s*$/, ''),
+    betreff: f.subject.value, text: f.body.value, ref: basis ? basis.notmuch_id : '' });
+  form.addEventListener('submit', e => {
+    e.preventDefault(); if (aus || form.dataset.sendet != null) return;
+    const d = daten();
+    if (!d.an) { $('#schreiben-hinweis').textContent = 'Wem? „An“ ist leer.'; f.to.focus(); return; }
+    sendeVerzoegert(d, {
+      gesperrt: an => { form.querySelector('fieldset').disabled = an; form.querySelector('[type=submit]').disabled = an; if (an) form.dataset.sendet = ''; else delete form.dataset.sendet; },
+      fertig: () => { if (form.isConnected) { thread ? oeffne(thread, false) : leer(); } if (thread) ladeMetaBald(); },
+      zurueck: () => { if (!form.isConnected) schreiben(basis, d); },
+    });
+  });
+  f.body.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
+  $('#mail-scroll').replaceChildren(form);
   if (!schmal.matches) setModus('lesen');
   ansicht('mail');
-  $('#schreiben textarea').setSelectionRange(0, 0);
+  if (!vorlage) $('#schreiben textarea').setSelectionRange(0, 0);
 }
 /* Kontakt-Vorschläge (An/Cc): letztes Stück nach dem Komma → /casa/api/kontakte */
 function kontaktFeld(feld, wert) {
@@ -1262,9 +1318,10 @@ function antwortZeigen() {
   $('#antwort-an').textContent = 'An ' + an.split(/,\s*/).map(voll).join(', ');
   $('#antwort-text').placeholder = `${name(an.split(',')[0]) || an} antworten …`;
   $('#antwort-text').value = entwuerfe.get(zustand.thread) || '';
-  const gesperrt = zustand.meta?.nurLesen !== false;
-  $('#antwort-senden').disabled = gesperrt;
-  $('#antwort-hinweis').textContent = gesperrt ? 'Senden aus – Entwurf bleibt hier' : 'Strg+Enter sendet';
+  absenderOptionen($('#antwort-von'), absenderFuer(m));
+  const aus = !sendenAn();
+  $('#antwort-senden').disabled = aus || $('#antwort').dataset.sendet != null;
+  $('#antwort-hinweis').textContent = aus ? 'Senden aus – Entwurf bleibt hier' : 'Strg+Enter sendet';
   f.classList.toggle('offen', !!$('#antwort-text').value); antwortHoehe();
 }
 function antwortZu(leeren = false) {
@@ -1281,7 +1338,20 @@ $('#antwort-text').addEventListener('keydown', e => {
 $('#antwort').addEventListener('focusout', e => { if (!$('#antwort').contains(e.relatedTarget)) setTimeout(() => { if (!$('#antwort').contains(document.activeElement)) antwortZu(); }, 0); });
 $('#antwort-weg').addEventListener('click', () => antwortZu(true));
 $('#antwort-gross').addEventListener('click', () => { const text = $('#antwort-text').value, m = letzteMail(); if (!m) return; schreiben(m); const t = $('#schreiben textarea'); t.value = text + t.value; t.focus(); t.setSelectionRange(text.length, text.length); });
-$('#antwort').addEventListener('submit', e => { e.preventDefault(); if ($('#antwort-senden').disabled) { $('#antwort-hinweis').textContent = 'Senden ist im Nur-Lesen-Modus aus'; return; } });
+$('#antwort').addEventListener('submit', e => {
+  e.preventDefault();
+  const f = $('#antwort'), t = $('#antwort-text'), m = letzteMail(), tid = zustand.thread;
+  if (!sendenAn()) { $('#antwort-hinweis').textContent = 'Senden ist aus'; return; }
+  if (f.dataset.sendet != null || !m) return;
+  if (!t.value.trim()) { $('#antwort-hinweis').textContent = 'Erst etwas schreiben'; t.focus(); return; }
+  const betreff = /^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || '');
+  const d = { von: $('#antwort-von').value, an: antwortAn(m), cc: '', betreff, text: t.value, ref: m.notmuch_id };
+  sendeVerzoegert(d, {
+    gesperrt: an => { t.readOnly = an; $('#antwort-senden').disabled = an; $('#antwort-von').disabled = an; if (an) f.dataset.sendet = ''; else delete f.dataset.sendet; },
+    fertig: () => { entwuerfe.delete(tid); if (zustand.thread === tid) { t.value = ''; antwortZu(true); oeffne(tid, false); } ladeMetaBald(); },
+    zurueck: () => { if (zustand.thread !== tid) entwuerfe.set(tid, d.text); },
+  });
+});
 $('#antwort-ki').addEventListener('click', async () => {
   const t = $('#antwort-text'), knopf = $('#antwort-ki'), tid = zustand.thread;
   if (knopf.disabled || !tid) return;

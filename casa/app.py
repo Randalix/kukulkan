@@ -36,6 +36,7 @@ import kontakte  # noqa: E402
 import ki  # noqa: E402
 import push  # noqa: E402
 import regeln  # noqa: E402
+import senden  # noqa: E402
 import morgens  # noqa: E402
 
 WEB = HIER / "web"
@@ -57,6 +58,9 @@ SUCHEN = [
 def create_app():
     app = kukulkan.create_app()
     nur_lesen = os.getenv("CASA_READONLY", "1") != "0"
+    # Senden läuft über den eigenen Endpunkt /casa/api/senden, nicht über Upstream /api/send
+    senden_an = os.getenv("CASA_SENDEN", "1") != "0"
+    verzoegerung = int(os.getenv("CASA_SENDEN_VERZOEGERUNG", "10"))
 
     @app.before_request
     def sperre_schreiben():
@@ -185,7 +189,10 @@ def create_app():
                         "nurLesen": nur_lesen, "regeln": regeln.regeln(),
                         "themen": regeln.themen(), "gelernt": len(regeln.gelernt()),
                         "modell": ki.MODELL,
-                        "konten": [a.get("email") for a in g["accounts"]]})
+                        "konten": [a.get("email") for a in g["accounts"]]
+                                  + [k["email"] for k in senden.konten()],
+                        "senden": senden_an, "sendenVerzoegerung": verzoegerung,
+                        "absender": [{"email": k["email"], "name": k["name"]} for k in senden.konten()]})
 
     # ---- eigene schreibende Endpunkte: CSRF-Schutz ------------------------
     @app.before_request
@@ -198,6 +205,20 @@ def create_app():
         if herkunft and urlparse(herkunft).netloc != request.host:
             abort(403, description="Fremde Herkunft")
         return None
+
+    @app.route("/casa/api/senden", methods=["POST"])
+    def mail_senden():
+        if not senden_an:
+            abort(403, description="Senden ist aus (CASA_SENDEN=0)")
+        return jsonify(senden.senden(request.get_json(silent=True) or {}))
+
+    @app.errorhandler(senden.SendeFehler)
+    def sende_fehler(e):
+        return jsonify({"fehler": str(e)}), 400
+
+    @app.errorhandler(senden.VersandFehler)
+    def versand_fehler(e):
+        return jsonify({"fehler": str(e)}), 502
 
     @app.errorhandler(regeln.RegelFehler)
     def regel_fehler(e):

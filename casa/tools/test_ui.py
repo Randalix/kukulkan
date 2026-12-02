@@ -95,13 +95,22 @@ threading.Thread(target=cmsrv.serve_forever, daemon=True).start()
 llm = ThreadingHTTPServer(('127.0.0.1', 0), FakeLLM)
 threading.Thread(target=llm.serve_forever, daemon=True).start()
 
+# Fake-msmtp: legt jede Mail als Datei ab, sendet nie echt
+(tmp / 'fake_msmtp.py').write_text(f'''import sys, time
+from pathlib import Path
+d = Path({str(tmp / "gesendet")!r}); d.mkdir(exist_ok=True)
+(d / f"{{time.time_ns()}}.eml").write_bytes(" ".join(sys.argv[1:]).encode() + b"\\n" + sys.stdin.buffer.read())
+''')
+def gesendet(): return sorted((tmp / 'gesendet').glob('*.eml')) if (tmp / 'gesendet').exists() else []
+
 env = dict(os.environ, NOTMUCH_CONFIG=str(conf), XDG_CONFIG_HOME=str(tmp / 'xdg'), HOME=str(tmp),
            CASA_LLM_URL=f'http://127.0.0.1:{llm.server_address[1]}/v1', CASA_CONFIG_DIR=str(tmp / 'casa'),
            CASA_THEMEN_ZEITRAUM='date:1970..', CASA_CODEMAN_URL=f'http://127.0.0.1:{cmsrv.server_address[1]}',
            CASA_CODEMAN_ENV=str(tmp / 'keine-codeman.env'),
            CASA_ABHOLEN=str(tmp / 'abholen.sh'), CASA_ABHOLEN_ABSTAND='3',   # nie echtes mbsync
            # Assistent-Aktionen: eigene Taskwarrior-Datenbank, leeres Wiki, Kalender ins Leere (nie Joes Daten)
-           CASA_TASKRC=str(tmp / 'taskrc'), CASA_TASK_SYNC='0', CASA_WIKI=str(tmp / 'wiki'), CASA_KALENDER_API='http://127.0.0.1:9/')
+           CASA_TASKRC=str(tmp / 'taskrc'), CASA_TASK_SYNC='0', CASA_WIKI=str(tmp / 'wiki'), CASA_KALENDER_API='http://127.0.0.1:9/',
+           CASA_MSMTP=f'{sys.executable} {tmp / "fake_msmtp.py"}', CASA_SENDEN_VERZOEGERUNG='2')
 (tmp / 'wiki').mkdir(); (tmp / 'task').mkdir(); (tmp / 'taskrc').write_text(f"data.location={tmp / 'task'}\nnews.version=3.4.2\n")
 def tw_export():
     r = subprocess.run(['task', f'rc:{tmp / "taskrc"}', 'rc.json.array=1', 'rc.confirmation=0', 'rc.verbose=nothing', 'status:pending', 'export'],
@@ -202,7 +211,7 @@ try:
         ok(max(hz) <= 40, f'Zeilen einzeilig ({hz})')
         ok(p.locator('#filter').bounding_box()['height'] <= 52, f'Filterleiste einzeilig ({p.locator("#filter").bounding_box()["height"]:.0f}px)')
         ok(p.locator('.thr').count() > 3, f'Thread-Liste gefüllt ({p.locator(".thr").count()})')
-        ok(p.locator('#nurlesen').inner_text() == 'Senden aus', 'Hinweis „Senden aus“ sichtbar')
+        ok(p.locator('#nurlesen').is_hidden(), 'Senden an: kein Hinweis „Senden aus“')
         if bilder: p.screenshot(path=str(bilder / 'breit-uebersicht.png'))
         # Startansicht „Wichtig“: Newsletter & Co. ausgeblendet, markiert/ohne Kategorie bleibt
         ok(p.locator('#suchen .chip').first.inner_text().startswith('Wichtig') and p.locator('#suchen .chip[aria-pressed="true"]').inner_text().startswith('Wichtig'), 'Start in „Wichtig“')
@@ -484,7 +493,8 @@ try:
         ok('offen' in bl.get_attribute('class') and p.evaluate("document.activeElement.id") == 'antwort-text', 'Antworten-Knopf öffnet die Blase')
         time.sleep(0.3); th = p.locator('#antwort-text').bounding_box()['height']
         ok(th >= 160, f'offen: Eingabefeld groß ({th:.0f}px)')
-        ok(p.locator('#antwort-senden').is_disabled() and 'Senden aus' in p.locator('#antwort-hinweis').inner_text(), 'Blase: Senden im Nur-Lesen-Modus aus')
+        ok(p.locator('#antwort-senden').is_enabled() and 'Strg+Enter' in p.locator('#antwort-hinweis').inner_text(), 'Blase: Senden an')
+        ok(p.locator('#antwort-von').input_value() == 'j.heintz.90@gmail.com', 'Blase: Absender vorgewählt (Gmail, Mail ging an keins der Konten)')
         p.fill('#antwort-text', 'Zeile 1\nZeile 2\nZeile 3\nZeile 4')
         ok(p.locator('#antwort-text').bounding_box()['height'] > 70, 'Textfeld wächst mit')
         ok(p.locator('#antwort .antwort-leiste > .casa-diktat:first-child').is_visible(), 'Diktier-Knopf vorne in der Antwort-Leiste')
@@ -500,10 +510,40 @@ try:
         # Großer Editor übernimmt den Text
         p.click('#antwort-gross'); p.wait_for_selector('#schreiben')
         ok(p.locator('#schreiben textarea').input_value().startswith('Fake-Antwort') and not bl.is_visible(), 'Großer Editor übernimmt den Entwurf, Blase weg')
-        ok(p.locator('#schreiben button[type="submit"]').is_disabled(), 'Senden im Nur-Lesen-Modus gesperrt')
+        ok(p.locator('#schreiben button[type="submit"]').is_enabled() and p.locator('#schreiben select[name="von"] option').count() == 2, 'Großer Editor: Senden an, zwei Absender')
         ok(p.locator('#schreiben input[name="subject"]').input_value().lower().startswith('re:'), 'Antwort mit Re:-Betreff')
         ok(p.locator('#mail-aktionen').is_hidden(), 'Großer Editor: Thread-Knöpfe aus')
         if bilder: p.screenshot(path=str(bilder / 'breit-antworten.png'))
+        # Absender-Vorwahl: Antwort → Konto, an das die Mail ging; neu → Gmail
+        ok(p.evaluate("absenderFuer({from: 'x@y.de', to: ['Joe <Johannes@riotpixels.de>'], cc: []})") == 'johannes@riotpixels.de'
+           and p.evaluate("absenderFuer({from: 'x@y.de', to: ['a@b.de'], cc: [], delivered_to: 'j.heintz.90@gmail.com'})") == 'j.heintz.90@gmail.com'
+           and p.evaluate("absenderFuer(null)") == 'j.heintz.90@gmail.com', 'Absender-Vorwahl (Antwort: Empfänger-Konto, neu: Gmail)')
+        # Senden mit Rückgängig: nichts geht raus, Entwurf bleibt
+        sent0 = int(nm('count', 'tag:sent'))
+        p.click('#schreiben button[type="submit"]'); time.sleep(0.3)
+        ok('Wird gesendet' in p.locator('#toast').inner_text() and p.locator('#schreiben textarea').is_disabled(), 'Senden: Balken „Wird gesendet … Rückgängig“, Formular gesperrt')
+        if bilder: p.screenshot(path=str(bilder / 'breit-senden-rueckgaengig.png'))
+        p.click('#toast button:has-text("Rückgängig")'); time.sleep(2.5)
+        ok(gesendet() == [] and p.locator('#schreiben textarea').is_enabled() and p.locator('#schreiben textarea').input_value().startswith('Fake-Antwort'), 'Rückgängig: nichts gesendet, Entwurf wieder bearbeitbar')
+        # Senden nach Ablauf der Frist
+        p.fill('#schreiben input[name="cc"]', 'Bertha <bertha@example.org>, ')
+        p.click('#schreiben button[type="submit"]')
+        p.wait_for_function("document.querySelector('#toast').textContent.startsWith('Gesendet')", timeout=10000)
+        roh_mail = gesendet()[0].read_text() if gesendet() else ''
+        ok(len(gesendet()) == 1 and roh_mail.startswith('-a j.heintz.90@gmail -- ') and 'bertha@example.org' in roh_mail.split('\n')[0], f'nach 2 s gesendet, Konto + Cc ({roh_mail[:80]!r})')
+        import email, email.policy
+        em = email.message_from_bytes(roh_mail.split('\n', 1)[-1].encode(), policy=email.policy.default) if roh_mail else None
+        ok(em and (em['In-Reply-To'] or '').startswith('<') and 'Fake-Antwort' in em.get_content(), f'Antwort mit In-Reply-To und Text ({em and em["In-Reply-To"]}, {em and em["Content-Transfer-Encoding"]})')
+        ok(int(nm('count', 'tag:sent')) == sent0 + 1 and p.locator('#schreiben').count() == 0, 'Kopie indexiert (tag:sent), Editor zu')
+        p.wait_for_selector('#antwort:not([hidden])', timeout=5000)
+        # Antwort-Blase: Strg+Enter sendet nach der Frist
+        p.click('#antwort-text'); p.fill('#antwort-text', 'Kurze Antwort aus der Blase')
+        p.press('#antwort-text', 'Control+Enter'); time.sleep(0.3)
+        ok('Wird gesendet' in p.locator('#toast').inner_text(), 'Blase: Strg+Enter startet die Frist')
+        p.wait_for_function("document.querySelector('#toast').textContent.startsWith('Gesendet')", timeout=10000)
+        ok(len(gesendet()) == 2 and 'Kurze Antwort aus der Blase' in gesendet()[1].read_text() and 'Subject: Re: ' in gesendet()[1].read_text(), 'Blase: gesendet mit Re:-Betreff')
+        time.sleep(0.5)
+        ok(p.locator('#antwort-text').input_value() == '' and p.locator('#antwort-senden').is_enabled(), 'Blase danach leer und wieder bereit')
         # Assistent an Codeman-Agent übergeben (Case wählen, Mail als Daten, Antwort im Assistenten)
         p.click('#mail-scroll button:has-text("Verwerfen")') if p.locator('#mail-scroll button:has-text("Verwerfen")').count() else None
         time.sleep(0.4)
@@ -795,7 +835,7 @@ try:
         p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.4)
         ok(p.locator('#kat-neu .kn').count() == 0, 'zurück in „Wichtig“: bleibt weg (gesehen)')
         nm('tag', '-work', '--', 'id:extern@test'); p.evaluate('ladeMeta()'); time.sleep(0.4)
-        nl = p.locator('#nurlesen').bounding_box(); ok(nl['width'] <= 10, f'Handy: „Senden aus“ als Punkt ({nl["width"]:.0f}px)')
+        ok(p.locator('#nurlesen').is_hidden(), 'Handy: kein „Senden aus“-Punkt (Senden an)')
         p.locator('#kat-chips .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.3)
         ok(p.locator('#kat-chips .chip').first.get_attribute('aria-pressed') == 'true', 'Kategorie-Chip filtert und ist aktiv')
         p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.3)
