@@ -160,6 +160,7 @@ def neue_seite(b, w, h, filter=True, stand_takt=0):
     p.goto(basis); p.wait_for_selector('.thr')
     if filter and w > 760:   # Desktop: Filterleiste hinter der Lupe aufklappen
         p.click('#such-auf'); p.wait_for_selector('#filter', state='visible')
+        p.evaluate('document.activeElement.blur()')   # Lupe setzt den Cursor ins Suchfeld; Tasten-Tests brauchen ihn nicht
     return p
 
 try:
@@ -171,13 +172,14 @@ try:
         ok(not p.locator('#filter').is_visible() and p.locator('#such-auf').is_visible(), 'Desktop: Filterleiste zu, Lupe oben sichtbar')
         ok(not p.locator('#suche').is_visible() and p.locator('#neu-kopf').is_visible() and not p.locator('#neu').is_visible(), 'Desktop: Suchfeld auch zu, Neue Mail oben (nur ein ✎)')
         p.keyboard.press('/'); time.sleep(0.3)
-        ok(p.locator('#suche').is_visible() and not p.locator('#filter').is_visible() and p.evaluate('document.activeElement.id') == 'suche', '„/“ öffnet nur das Suchfeld und springt hinein')
+        ok(p.locator('#suche').is_visible() and p.locator('#filter').is_visible() and p.evaluate('document.activeElement.id') == 'suche', '„/“ öffnet Filterleiste + Suchfeld und springt hinein')
         p.keyboard.press('Escape'); time.sleep(0.3)
-        ok(not p.locator('#suche').is_visible(), 'Esc schließt das Suchfeld wieder')
+        ok(not p.locator('#suche').is_visible() and not p.locator('#filter').is_visible(), 'Esc schließt beides wieder')
         lh = p.locator('.zeile').first.bounding_box()['y']
         if bilder: p.screenshot(path=str(bilder / 'breit-filter-zu.png'))
         p.click('#such-auf'); p.wait_for_selector('#filter', state='visible')
-        ok(not p.locator('#suche').is_visible(), 'Lupe zeigt nur die Filterleiste, kein Suchfeld über der Übersicht')
+        ok(p.locator('#suche').is_visible() and p.evaluate('document.activeElement.id') == 'suche', 'Lupe zeigt Filterleiste + Suchfeld, Cursor im Feld')
+        ok('Alle Mails' in p.get_attribute('#suche', 'placeholder'), 'Suchfeld: „Alle Mails durchsuchen“')
         ok(p.locator('#such-auf').get_attribute('aria-expanded') == 'true' and p.locator('#such-auf').get_attribute('aria-controls') == 'filter', 'Lupe klappt die Filterleiste auf')
         ok(p.locator('.zeile').first.bounding_box()['y'] > lh + 30, f'zu: Liste beginnt höher ({lh:.0f}px)')
         p.locator('#suchen .chip', has_text='Posteingang').click(); p.wait_for_selector('.thr'); time.sleep(0.3)
@@ -185,7 +187,8 @@ try:
         ok(not p.locator('#filter').is_visible() and 'aktiv' in p.locator('#such-auf').get_attribute('class'), 'zu + andere Ansicht gewählt: Lupe hervorgehoben')
         p.reload(); p.wait_for_selector('.thr'); p.click('#such-auf'); p.wait_for_selector('#filter', state='visible')
         p.reload(); p.wait_for_selector('.thr'); time.sleep(0.3)
-        ok(p.locator('#filter').is_visible(), 'Zustand „offen“ bleibt nach Neuladen')
+        ok(not p.locator('#filter').is_visible() and not p.locator('#suche').is_visible(), 'nach Neuladen wieder zu (Zustand nicht gemerkt)')
+        p.click('#such-auf'); p.wait_for_selector('#filter', state='visible'); p.evaluate('document.activeElement.blur()')
         p.locator('#suchen .chip').first.click(); p.wait_for_selector('.thr'); time.sleep(0.3)
         ok('aktiv' not in p.locator('#such-auf').get_attribute('class'), 'Wichtig: Lupe normal')
         ok(p.evaluate('document.body.dataset.modus') == 'uebersicht' and not p.locator('#mail').is_visible(), 'Start im Übersicht-Modus (Mail-Spalte aus)')
@@ -601,6 +604,7 @@ try:
         tags = nm('search', '--exclude=false', '--output=tags', f'thread:{tid}').split()
         ok('spam' not in tags and 'inbox' in tags, f'Kein Spam holt zurück ({tags})')
         # Assistent auf-/zuklappen, Zustand bleibt
+        if not p.locator('#filter').is_visible(): p.click('#such-auf'); p.evaluate('document.activeElement.blur()')   # Esc im Suchfeld schließt die Lupe
         p.locator('#suchen .chip:has-text("Posteingang")').click(); p.keyboard.press('Escape')
         p.click('#ki-schiene'); ok(p.locator('#ki-text').is_visible(), 'Assistent klappt auf')
         p.reload(); p.wait_for_selector('.thr')
