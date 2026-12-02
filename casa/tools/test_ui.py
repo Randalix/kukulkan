@@ -560,7 +560,7 @@ try:
            and p.evaluate("document.activeElement.name") == 'to', 'Weiterleiten: Fwd:-Betreff, An leer und fokussiert')
         ok('Weitergeleitete Nachricht' in p.locator('#schreiben textarea').input_value(), 'Weiterleiten: Kopf + Originaltext im Text')
         kb = p.locator('#schreiben input[name="weiter"]')
-        namen = [p.locator('#schreiben label.datei').nth(i).inner_text().strip('📎 ') for i in range(kb.count())]
+        namen = [re.sub(r'\s*\d+(,\d)? [KM]B$', '', p.locator('#schreiben label.datei').nth(i).inner_text()).strip('📎 \n') for i in range(kb.count())]
         ok(kb.count() == 3 and all(kb.nth(i).is_checked() for i in range(3)), f'Original-Anhänge vorgewählt ({namen})')
         kb.nth(1).uncheck()
         p.locator('#schreiben input[type="file"]').set_input_files([{'name': 'eigen.txt', 'mimeType': 'text/plain', 'buffer': 'Hallo Datei'.encode()}])

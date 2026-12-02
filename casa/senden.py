@@ -140,13 +140,17 @@ def baue(daten: Dict[str, Any]) -> tuple:
     if daten.get("weiter"):
         if art != "weiterleiten":
             raise SendeFehler("Original-Anhänge gibt es nur beim Weiterleiten")
-        anh = _original_anhaenge(bezug["pfad"], daten["weiter"]) + anh
-    if sum(len(a[2]) for a in anh) > MAX_ANHANG:
+        anh = _original_anhaenge(bezug["pfad"], daten["weiter"], MAX_ANHANG - sum(_groesse(a[2]) for a in anh)) + anh
+    if sum(_groesse(a[2]) for a in anh) > MAX_ANHANG:
         raise SendeFehler(f"Anhänge zu groß (zusammen höchstens {MAX_ANHANG // 1024 // 1024} MB)")
     try:
         return _bauen(konto, an, cc, betreff, text, bezug, anh)
     except (ValueError, UnicodeError) as e:   # z. B. \x85/\u2028 im Betreff, kaputte Zeichen im Text
         raise SendeFehler(f"Ungültige Zeichen: {e}") from e
+
+
+def _groesse(inhalt) -> int:
+    return len(inhalt) if isinstance(inhalt, (bytes, bytearray)) else len(inhalt.as_bytes(policy=POLICY))
 
 
 def _dateiname(name: str) -> str:
@@ -166,6 +170,8 @@ def _anhaenge(liste) -> List[tuple]:
         typ = (a.get("typ") or "application/octet-stream").lower()
         if not re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", typ):
             typ = "application/octet-stream"
+        if len(a.get("daten") or "") > MAX_ANHANG * 4 // 3 + 4:
+            raise SendeFehler(f"Anhänge zu groß (zusammen höchstens {MAX_ANHANG // 1024 // 1024} MB)")
         try:
             roh = base64.b64decode(a.get("daten") or "", validate=True)
         except (binascii.Error, ValueError) as e:
@@ -175,24 +181,55 @@ def _anhaenge(liste) -> List[tuple]:
     return aus
 
 
-def _original_anhaenge(pfad: str, indizes) -> List[tuple]:
-    """Anhänge der Original-Mail, gleiche Auswahl/Reihenfolge wie kukulkan.get_attachments (num=)."""
-    with open(pfad, "rb") as f:
-        orig = email.message_from_binary_file(f, policy=POLICY)
-    teile = []
-    for part in orig.walk():
+def _teile(email_msg) -> list:
+    """Anhang-Teile in GENAU der Reihenfolge von kukulkan.get_attachments (UI zählt danach, num=):
+    gleiche Auswahl, und bei application/pkcs7-mime folgen die inneren Anhänge direkt dahinter."""
+    aus = []
+    for part in email_msg.walk():
         if part.get_content_maintype() == "multipart":
             continue
         disp = part.get_content_disposition()
         if (disp in ("attachment", "inline") or part.get_content_type() == "text/calendar") \
                 and not (disp == "inline" and part.get_content_type() == "text/plain"):
-            teile.append(part)
+            aus.append(part)
+            if part.get_content_type() == "application/pkcs7-mime":
+                from asn1crypto import cms   # wie kukulkan
+                info = cms.ContentInfo.load(part.get_payload(decode=True))
+                innen = info["content"]["encap_content_info"]["content"].native
+                aus += _teile(email.message_from_bytes(innen, policy=POLICY))
+    return aus
+
+
+def _sauberer_name(name: str) -> str:
+    """Fremde Dateinamen (Original-Anhänge) bereinigen statt ablehnen."""
+    name = "".join(" " if ord(z) < 32 else z for z in (name or "")).strip()
+    return _dateiname(name or "unnamed attachment")
+
+
+def _original_anhaenge(pfad: str, indizes, rest: int = MAX_ANHANG) -> List[tuple]:
+    """Gewählte Anhänge der Original-Mail. Index = Position in kukulkan.get_attachments."""
+    if not isinstance(indizes, list) or any(type(i) is not int for i in indizes):
+        raise SendeFehler("weiter muss eine Liste von Zahlen sein")
+    indizes = list(dict.fromkeys(indizes))   # doppelte nur einmal
+    with open(pfad, "rb") as f:
+        orig = email.message_from_binary_file(f, policy=POLICY)
+    teile = _teile(orig)
     aus = []
     for i in indizes:
-        if not isinstance(i, int) or not 0 <= i < len(teile):
-            raise SendeFehler(f"Original-Anhang {i!r} gibt es nicht")
+        if not 0 <= i < len(teile):
+            raise SendeFehler(f"Original-Anhang {i} gibt es nicht")
         p = teile[i]
-        aus.append((_dateiname(p.get_filename() or "unnamed attachment"), p.get_content_maintype(), p.get_payload(decode=True) or b"", p.get_content_subtype()))
+        name = _sauberer_name(p.get_filename() or "unnamed attachment")
+        if p.get_content_type() == "message/rfc822":
+            inhalt = p.get_content()          # angehängte Mail als Mail weitergeben, nicht leer
+            groesse = len(inhalt.as_bytes(policy=POLICY))
+        else:
+            inhalt = p.get_payload(decode=True) or b""
+            groesse = len(inhalt)
+        rest -= groesse
+        if rest < 0:
+            raise SendeFehler(f"Anhänge zu groß (zusammen höchstens {MAX_ANHANG // 1024 // 1024} MB)")
+        aus.append((name, p.get_content_maintype(), inhalt, p.get_content_subtype()))
     return aus
 
 
@@ -210,7 +247,10 @@ def _bauen(konto, an, cc, betreff, text, bezug, anh=()) -> tuple:
         msg["References"] = f"{bezug['refs']} <{bezug['id']}>".strip()
     msg.set_content(text.replace("\r\n", "\n"))
     for name, haupt, roh, unter in anh:   # Bytes → Base64, Zeichensatz von Text-Anhängen bleibt unverändert
-        msg.add_attachment(roh, maintype=haupt, subtype=unter, filename=name)
+        if isinstance(roh, email.message.Message):
+            msg.add_attachment(roh, filename=name)            # message/rfc822 (weitergeleitete Mail)
+        else:
+            msg.add_attachment(roh, maintype=haupt, subtype=unter, filename=name)
     msg.as_bytes(policy=POLICY)   # Kodierfehler hier (→ 400), nicht erst beim Senden
     alle = [email.utils.parseaddr(x)[1] for x in an + cc]
     return msg, konto, alle, bezug

@@ -179,6 +179,39 @@ with notmuch2.Database() as db:
     tags = set(db.find("rechnung-1@example.org").tags)
 ok("passed" in tags and "replied" not in tags, "Original bekommt passed")
 ok(post({"von": "j.heintz.90@gmail.com", "an": "c@d.de", "text": "x", "art": "weiterleiten", "ref": "rechnung-1@example.org", "weiter": [5]}).status_code == 400, "Original-Anhang außerhalb → 400")
+for w, was in [([True], "bool als Index"), (["0"], "Text als Index"), ("0", "keine Liste")]:
+    ok(post({"von": "j.heintz.90@gmail.com", "an": "c@d.de", "text": "x", "art": "weiterleiten", "ref": "rechnung-1@example.org", "weiter": w}).status_code == 400, f"{was} → 400")
+r = post({"von": "j.heintz.90@gmail.com", "an": "c@d.de", "text": "x", "art": "weiterleiten", "ref": "rechnung-1@example.org", "weiter": [1, 1, 1]})
+ok(r.status_code == 200 and [a.get_filename() for a in letzte_mail().iter_attachments()] == ["notiz.txt"], "doppelte Indizes nur einmal")
+# Zählung wie kukulkan für ALLE Testmails (S/MIME mit inneren Anhängen, angehängte Mails, Kalender …)
+TESTMAILS = Path(__file__).resolve().parents[2] / "server/test/mails"
+abweichend = []
+for eml in sorted(TESTMAILS.glob("*.eml")):
+    em = email.message_from_binary_file(open(eml, "rb"), policy=email.policy.default)
+    try:
+        k = [(a["filename"], a["content_type"]) for a in kukulkan.get_attachments(em)]
+    except Exception:  # noqa: BLE001  (kukulkan selbst scheitert → UI zeigt nichts)
+        continue
+    sn = [(p.get_filename() or "unnamed attachment", p.get_content_type()) for p in senden._teile(em)]
+    if k != sn:
+        abweichend.append(eml.name)
+ok(not abweichend, f"Zählung wie kukulkan in allen {len(list(TESTMAILS.glob('*.eml')))} Testmails (abweichend: {abweichend})")
+signiert = email.message_from_binary_file(open(TESTMAILS / "signed-attachment.eml", "rb"), policy=email.policy.default)
+ok(len(kukulkan.get_attachments(signiert)) > 0, f"S/MIME-Testmail hat Anhänge ({[a['filename'] for a in kukulkan.get_attachments(signiert)]})")
+# angehängte Mail (message/rfc822) wird als Mail weitergeleitet, nicht leer
+import shutil  # noqa: E402
+shutil.copy(TESTMAILS / "mail_nested.eml", box / "cur" / "1700000002.3.test:2,")
+subprocess.run(["notmuch", "new", "--quiet"], check=True)
+with notmuch2.Database() as db:
+    nested = next(iter(db.messages("path:j.heintz.90@gmail.com/INBOX/** and not id:orig-1@girav.de and not id:rechnung-1@example.org")))
+    nested_id, nested_pfad = nested.messageid, str(nested.path)
+teile = senden._teile(email.message_from_binary_file(open(nested_pfad, "rb"), policy=email.policy.default))
+idx = [i for i, t in enumerate(teile) if t.get_content_type() == "message/rfc822"]
+ok(idx, f"Testmail hat eine angehängte Mail ({[t.get_content_type() for t in teile]})")
+r = post({"von": "j.heintz.90@gmail.com", "an": "c@d.de", "text": "x", "art": "weiterleiten", "ref": nested_id, "weiter": idx[:1]})
+at = list(letzte_mail().iter_attachments())
+ok(r.status_code == 200 and at and at[0].get_content_type() == "message/rfc822" and at[0].get_content()["Subject"],
+   f"angehängte Mail weitergeleitet mit Inhalt ({r.get_json()}, {[a.get_content_type() for a in at]})")
 
 print("Fehler")
 n_vor_fehlern = len(gesendet())

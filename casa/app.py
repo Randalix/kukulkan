@@ -61,6 +61,8 @@ def create_app():
     # Senden läuft über den eigenen Endpunkt /casa/api/senden, nicht über Upstream /api/send
     senden_an = os.getenv("CASA_SENDEN", "1") != "0"
     verzoegerung = int(os.getenv("CASA_SENDEN_VERZOEGERUNG", "10"))
+    # Größte Anfrage: Senden mit 18 MB Anhängen als Base64 (~24 MB) → Rest sofort mit 413 ablehnen
+    app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 
     @app.before_request
     def sperre_schreiben():

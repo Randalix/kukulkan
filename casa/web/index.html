@@ -1187,16 +1187,20 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu') {
   const waehler = el('input', { type: 'file', multiple: true, hidden: true });
   const liste = el('div', { class: 'anh-zeile' });
   const origListe = orig.map((a, i) => el('label', { class: 'datei', title: 'Anhang der Original-Mail mitschicken' },
-    el('input', { type: 'checkbox', name: 'weiter', value: String(i), checked: (v.weiter || []).includes(i) }), '📎 ' + a.filename));
+    el('input', { type: 'checkbox', name: 'weiter', value: String(i), checked: (v.weiter || []).includes(i), onchange: () => zeigeDateien() }), '📎 ' + a.filename,
+    a.content_size ? el('small', {}, groesse(a.content_size)) : null));
+  // Summe = eigene Dateien + gewählte Original-Anhänge (prüft der Server genauso)
+  const summe = () => dateien.reduce((n, f) => n + f.size, 0)
+    + origListe.reduce((n, l, i) => n + (l.querySelector('input').checked ? (orig[i].content_size || 0) : 0), 0);
   const hinweis = el('p', { class: 'hinweis', id: 'schreiben-hinweis' }, aus ? 'Senden ist aus.' : `Nach dem Klick ${zustand.meta?.sendenVerzoegerung ?? 10} s Zeit für „Rückgängig“.`);
+  const grundHinweis = hinweis.textContent;
   const zeigeDateien = () => {
-    const summe = dateien.reduce((n, f) => n + f.size, 0);
     liste.replaceChildren(
       el('button', { class: 'knopf klein', type: 'button', onclick: () => waehler.click(), title: 'Dateien anhängen (oder ins Formular ziehen)' }, '📎 Anhang'),
       ...origListe,
       ...dateien.map((f, i) => el('span', { class: 'datei' }, f.name, el('small', {}, groesse(f.size)),
         el('button', { type: 'button', 'aria-label': f.name + ' entfernen', onclick: () => { dateien.splice(i, 1); zeigeDateien(); } }, '✕'))));
-    if (summe > MAX_ANHANG) hinweis.textContent = `Anhänge zu groß: ${groesse(summe)} (höchstens 18 MB)`;
+    hinweis.textContent = summe() > MAX_ANHANG ? `Anhänge zu groß: ${groesse(summe())} (höchstens 18 MB)` : grundHinweis;
   };
   const dazu = fs => { dateien.push(...fs); zeigeDateien(); };
   waehler.addEventListener('change', () => { dazu([...waehler.files]); waehler.value = ''; });
@@ -1225,14 +1229,15 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu') {
     e.preventDefault(); if (aus || form.dataset.sendet != null) return;
     const d = daten();
     if (!d.an) { hinweis.textContent = 'Wem? „An“ ist leer.'; f.to.focus(); return; }
-    if (dateien.reduce((n, x) => n + x.size, 0) > MAX_ANHANG) { hinweis.textContent = 'Anhänge zu groß (höchstens 18 MB zusammen)'; return; }
-    form.dataset.sendet = '';   // gegen Doppelklick, solange die Dateien gelesen werden
+    if (summe() > MAX_ANHANG) { hinweis.textContent = `Anhänge zu groß: ${groesse(summe())} (höchstens 18 MB)`; return; }
+    const sperre = an => { form.querySelector('fieldset').disabled = an; form.querySelector('[type=submit]').disabled = an; form.querySelector('[name=verwerfen]').disabled = an; if (an) form.dataset.sendet = ''; else delete form.dataset.sendet; };
+    const sicher = { ...d, dateien: [...dateien] };
+    sperre(true);   // auch während die Dateien gelesen werden: kein Doppelklick, kein Verwerfen/✕
     try { d.anhaenge = await Promise.all(dateien.map(async x => ({ name: x.name, typ: x.type || 'application/octet-stream', daten: await alsBase64(x) }))); }
-    catch (x) { delete form.dataset.sendet; hinweis.textContent = 'Anhang nicht lesbar: ' + x.message; return; }
-    delete form.dataset.sendet;
-    const sicher = { ...d, dateien: [...dateien] }; delete sicher.anhaenge;
+    catch (x) { sperre(false); hinweis.textContent = 'Anhang nicht lesbar: ' + x.message; return; }
+    sperre(false);
     sendeVerzoegert(d, {
-      gesperrt: an => { form.querySelector('fieldset').disabled = an; form.querySelector('[type=submit]').disabled = an; form.querySelector('[name=verwerfen]').disabled = an; if (an) form.dataset.sendet = ''; else delete form.dataset.sendet; },
+      gesperrt: sperre,
       fertig: () => { if (form.isConnected) { thread ? oeffne(thread, false) : leer(); } if (thread) ladeMetaBald(); },
       zurueck: () => { if (!form.isConnected) schreiben(basis, sicher, art); },
     });
