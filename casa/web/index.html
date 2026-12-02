@@ -63,9 +63,9 @@
   .chip { flex: none; border: 1px solid var(--linie); background: var(--karte); border-radius: 999px; padding: 4px 10px; font-size: 13px; white-space: nowrap; }
   .chip[aria-pressed="true"] { background: var(--akzent); border-color: var(--akzent); color: var(--akzent-text); }
   .chip .n { opacity: .75; margin-left: 4px; font-variant-numeric: tabular-nums; }
-  /* Kategorie-Chip mit Badge: neueste Mail (Absender · Zeit), Betreff im Tooltip */
+  /* Kategorie-Reiter einzeilig: Name + „N neu“; neueste Mail nur im Tooltip (Joe 02.12.) */
   #kategorien { display: flex; flex: none; margin: 0 14px 10px; padding: 0; overflow: hidden; overflow-x: auto; scrollbar-width: none; }
-  #kategorien .kat { flex: 1 1 0; min-width: 130px; display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 56px; padding: 6px 16px; border: 0; background: none; border-radius: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+  #kategorien .kat { flex: 1 1 0; min-width: 130px; display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 38px; padding: 4px 16px; border: 0; background: none; border-radius: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
   #kategorien .kat:hover { background: var(--rand); }
   #kategorien .kat.ordner { flex: 0 0 auto; min-width: 0; }
   #kategorien .ordner + .kat:not(.ordner) { border-left: 1px solid var(--linie); }
@@ -73,7 +73,6 @@
   #kategorien .kat-kopf { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; }
   #kategorien .kat.hat-neue .kat-kopf { font-weight: 600; }
   #kategorien .neu-n { background: var(--neu); color: var(--text-auf-farbe); border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; line-height: 19px; }
-  #kategorien .neueste { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--leise); font-size: 12.5px; }
   .tags { flex: none; margin: -6px 14px 14px; padding: 8px 12px; display: none; flex-wrap: wrap; gap: 6px; max-height: 30vh; overflow: auto; }
   .tags.offen { display: flex; }
   #kategorien { border-bottom: 0; }
@@ -590,15 +589,14 @@ async function ladeMeta() {
     for (const s of m.suchen) box.append(el('button', { class: 'chip', type: 'button', 'data-query': s.query, 'aria-pressed': s.query === zustand.query, onclick: () => suche(s.query) },
       s.name, s.anzahl ? el('span', { class: 'n' }, s.anzahl) : null));
     $('#ki-modell').textContent = 'lokal · ' + (m.modell || '').replace(/-dense$/, '');
-    // Tab-Leiste wie Gmail: „N neu“ + neueste Mail nur, wenn seit dem letzten Öffnen etwas kam
+    // Tab-Leiste wie Gmail: „N neu“, wenn seit dem letzten Öffnen etwas kam (neueste Mail im Tooltip)
     const ordner = [['Eingang', m.suchen[0]], ['Gesendet', m.suchen.find(s => s.name === 'Gesendet')]].map(([titel, s]) =>
       el('button', { class: 'kat ordner', type: 'button', 'data-query': s.query, 'aria-pressed': s.query === zustand.query, onclick: () => suche(s.query) },
         el('span', { class: 'kat-kopf' }, titel)));
     $('#kategorien').replaceChildren(...ordner, ...m.kategorien.map(k => { const z = k.neu ? k.neueste : null;
       return el('button', { class: 'kat' + (k.neu ? ' hat-neue' : ''), 'data-tag': k.tag, type: 'button', 'data-query': k.query, 'aria-pressed': k.query === zustand.query, onclick: () => suche(k.query),
         title: k.hilfe + (z ? `\nNeueste: ${voll(z.from)} – ${z.subject} (${wann(z.date)})` : '') },
-        el('span', { class: 'kat-kopf' }, k.name, k.neu ? el('span', { class: 'neu-n' }, `${k.neu} neu`) : null),
-        z ? el('span', { class: 'neueste' }, `${name(z.from) || adresse(z.from)} — ${z.subject}`) : null); }));
+        el('span', { class: 'kat-kopf' }, k.name, k.neu ? el('span', { class: 'neu-n' }, `${k.neu} neu`) : null)); }));
     $('#kat-chips').replaceChildren(...[...m.kategorien].sort((a, b) => (b.neu > 0) - (a.neu > 0)).map(k => el('button', { class: 'chip', type: 'button', 'data-query': k.query, 'data-tag': k.tag, 'aria-pressed': k.query === zustand.query, title: k.hilfe, onclick: () => suche(k.query) },
       k.name, k.neu ? el('span', { class: 'n neu' }, k.neu) : null)));
     zeigeKatNeu();
@@ -652,7 +650,7 @@ function zeigeKatNeu() {
 function katGesehen(q) {
   const k = (zustand.meta?.kategorien || []).find(k => k.query === q); if (!k) return;
   const tab = document.querySelector(`#kategorien .kat[data-tag="${CSS.escape(k.tag)}"]`);
-  tab?.classList.remove('hat-neue'); tab?.querySelector('.neu-n')?.remove(); tab?.querySelector('.neueste')?.remove();
+  tab?.classList.remove('hat-neue'); tab?.querySelector('.neu-n')?.remove(); if (tab) tab.title = k.hilfe;
   document.querySelector(`#kat-chips .chip[data-tag="${CSS.escape(k.tag)}"] .neu`)?.remove();
   k.neu = 0; zeigeKatNeu(); post('/casa/api/gesehen', { tag: k.tag }).catch(e => console.warn('gesehen', e));
 }
