@@ -27,6 +27,9 @@ SCHUTZ_FLAGS = {"\\flagged": "markiert", "\\answered": "beantwortet", "\\draft":
 # notmuch erfindet für Mails ohne Message-ID eine eigene, die der Server nicht kennt.
 SICHERE_ID = re.compile(r"(?!notmuch-sha1-)[!#-\[\]-~]+")
 MAX_FEHLER = 3
+NETZFEHLER = (OSError, imaplib.IMAP4.abort)      # Timeout, getrennte Verbindung, SSL-Fehler
+MAX_NEU_VERBINDEN = 5
+PAUSE_NEU_VERBINDEN = 30
 
 
 class Abbruch(RuntimeError):
@@ -184,21 +187,31 @@ def gmail_kandidaten(db, treffer: list) -> list:
     return sorted(filter(da, treffer), key=lambda e: e["datum"])
 
 
-def verschiebe(m, kandidaten: list, gruppen: list, anzahl: int, trocken: bool, ausgabe=print) -> dict:
-    """Bis zu `anzahl` Mails verschieben (trocken: nur prüfen). → Zähler je Ergebnis."""
+def verschiebe(m, kandidaten: list, gruppen: list, anzahl: int, trocken: bool, ausgabe=print,
+               stand: dict = None) -> dict:
+    """Bis zu `anzahl` Mails verschieben (trocken: nur prüfen). → Zähler je Ergebnis.
+
+    `stand` überlebt einen Verbindungsabbruch: Mit demselben Dict und neuer Verbindung geht es
+    bei der unterbrochenen Mail weiter (deren Treffer werden einfach erneut gesucht)."""
+    if stand is None:
+        stand = {}
+    stand.setdefault("i", 0)
+    stand.setdefault("erledigt", 0)
+    stand.setdefault("fehler", 0)
+    zaehler = stand.setdefault("zaehler", {})
     gruppe_je = {g["name"]: g for g in gruppen}
     if "MOVE" not in m.capabilities:
         raise Abbruch("Server bietet kein MOVE")
     wege = ordner(m)
     if m.select(wege["All"], readonly=trocken)[0] != "OK":
         raise Abbruch("„Alle Nachrichten“ nicht wählbar")
-    zaehler, erledigt, fehler = {}, 0, 0
 
     def zaehle(was):
         zaehler[was] = zaehler.get(was, 0) + 1
 
-    for e in kandidaten:
-        if erledigt >= anzahl:
+    for stand["i"] in range(stand["i"], len(kandidaten)):
+        e = kandidaten[stand["i"]]
+        if stand["erledigt"] >= anzahl:
             break
         if not SICHERE_ID.fullmatch(e["id"]):
             zaehle("übersprungen: Message-ID unbrauchbar")
@@ -208,7 +221,7 @@ def verschiebe(m, kandidaten: list, gruppen: list, anzahl: int, trocken: bool, a
             zaehle("nicht (mehr) in „Alle Nachrichten“")
             continue
         for uid in uids:
-            if erledigt >= anzahl:
+            if stand["erledigt"] >= anzahl:
                 break
             grund = pruefe(m, uid, e, gruppe_je[e["gruppe"]])
             if grund:
@@ -217,25 +230,25 @@ def verschiebe(m, kandidaten: list, gruppen: list, anzahl: int, trocken: bool, a
             zeile = (f"{e['absender']} | {datetime.date.fromtimestamp(e['datum'])} | "
                      f"{' '.join(e['betreff'].split())} | <{e['id']}>")
             if trocken:
-                erledigt += 1
+                stand["erledigt"] += 1
                 zaehle("würde verschoben")
                 ausgabe("[trocken] " + zeile)
                 continue
             protokoll("verschiebe " + zeile)      # vorher: auch bei Abriss ist nachvollziehbar, was lief
             typ, antwort = m.uid("MOVE", uid, wege["Trash"])
             if typ == "OK":
-                erledigt += 1
+                stand["erledigt"] += 1
                 zaehle("verschoben")
             elif im_papierkorb(m, wege, e["id"], trocken) and not suche(m, e["id"]):
-                erledigt += 1
+                stand["erledigt"] += 1
                 zaehle("verschoben (trotz Fehlermeldung)")
                 protokoll(f"Fehlermeldung {typ} {antwort}, aber verschoben <{e['id']}>")
             else:
-                fehler += 1
+                stand["fehler"] += 1
                 zaehle("FEHLER")
                 protokoll(f"FEHLER {typ} {antwort} <{e['id']}>")
-                if fehler >= MAX_FEHLER:
-                    raise Abbruch(f"{fehler} Fehler beim Verschieben")
+                if stand["fehler"] >= MAX_FEHLER:
+                    raise Abbruch(f"{stand['fehler']} Fehler beim Verschieben")
     return zaehler
 
 
@@ -262,22 +275,34 @@ def lauf(gruppen: list, modus: str, anzahl: int, ausgabe=print) -> int:
         if not kandidaten:
             ausgabe("nichts zu tun")
             return 0
-        try:
-            m = verbinde()
-        except Exception as e:                  # unbeaufsichtigt: muss im Protokoll stehen
-            protokoll(f"ABBRUCH beim Verbinden: {type(e).__name__}: {e}")
-            raise Abbruch(f"keine Verbindung: {e}") from e
-        try:
-            zaehler = verschiebe(m, kandidaten, gruppen, anzahl, modus == "pruefen", ausgabe)
-        except Exception as e:
-            if modus != "pruefen":
-                protokoll(f"ABBRUCH: {e}")
-            raise
-        finally:
+        stand, versuche = {}, 0
+        while True:
             try:
-                m.logout()
-            except (OSError, imaplib.IMAP4.error):
-                pass
+                m = verbinde()
+            except Exception as e:              # unbeaufsichtigt: muss im Protokoll stehen
+                protokoll(f"ABBRUCH beim Verbinden: {type(e).__name__}: {e}")
+                raise Abbruch(f"keine Verbindung: {e}") from e
+            try:
+                zaehler = verschiebe(m, kandidaten, gruppen, anzahl, modus == "pruefen", ausgabe, stand)
+                break
+            except NETZFEHLER as e:
+                versuche += 1
+                if modus != "pruefen":
+                    protokoll(f"Verbindung verloren ({type(e).__name__}: {e}), Versuch {versuche}/{MAX_NEU_VERBINDEN}")
+                if versuche > MAX_NEU_VERBINDEN:
+                    if modus != "pruefen":
+                        protokoll(f"ABBRUCH: Verbindung {versuche}× verloren")
+                    raise Abbruch(f"Verbindung {versuche}× verloren: {e}") from e
+                time.sleep(PAUSE_NEU_VERBINDEN)
+            except Exception as e:
+                if modus != "pruefen":
+                    protokoll(f"ABBRUCH: {e}")
+                raise
+            finally:
+                try:
+                    m.logout()
+                except (OSError, imaplib.IMAP4.error):
+                    pass
         bilanz = ", ".join(f"{k}: {v}" for k, v in sorted(zaehler.items()))
         text = f"{modus} ({len(kandidaten)} Gmail-Kandidaten) – {bilanz}"
         if modus != "pruefen":

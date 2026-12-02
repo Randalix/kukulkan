@@ -210,6 +210,46 @@ z = ls.verschiebe(g, [kand(f"f{i}") for i in range(9)], gruppen, 9, False, lambd
 ok(len(g.papierkorb) == 9 and z == {"verschoben (trotz Fehlermeldung)": 9} and g.box == '"[Google Mail]/Alle"',
    f"Fehlalarm von Gmail zählt nicht als Fehler: {z}")
 log = tmp / "casa" / "loeschen.log"
+schreibe([{"name": "Newsletter", "tage": 90, "belegfilter": "eng", "absender": ["news@shop.example.org"]}])
+# Verbindung reißt mitten im Lauf ab: neu verbinden, an der unterbrochenen Mail weitermachen
+class Reisst(FakeGmail):
+    def __init__(self, mails, bei, art=TimeoutError, **kw):
+        super().__init__(mails, **kw)
+        self.bei, self.art, self.moves = bei, art, 0
+
+    def uid(self, befehl, *a):
+        if befehl == "MOVE":
+            self.moves += 1
+            if self.moves == self.bei:
+                raise self.art("The read operation timed out")
+        return super().uid(befehl, *a)
+
+
+ls.PAUSE_NEU_VERBINDEN = 0
+echte_verbinde = ls.verbinde
+mails = [srv(f"n{i}") for i in range(6)]
+g = Reisst(mails, bei=3)
+g.logout = lambda: None
+ls.verbinde = lambda: g
+ls.lo.finde, echt_finde = (lambda db, gr: ([kand(f"n{i}") for i in range(6)], [])), ls.lo.finde
+ls.gmail_kandidaten, echt_gk = (lambda db, t: t), ls.gmail_kandidaten
+ls.lauf(lo.lade_regeln(regeln), "portion", 5, lambda t: None)
+ok(g.papierkorb == [f"n{i}@test" for i in range(5)] and g.moves == 6,
+   f"nach Timeout neu verbunden, unterbrochene Mail nicht doppelt/ausgelassen: {g.papierkorb}")
+ok("Verbindung verloren" in log.read_text(), "Verbindungsverlust im Protokoll")
+g = Reisst(mails, bei=1, art=ConnectionResetError)
+g.logout = lambda: None
+g.move_immer = True
+orig = g.uid
+g.uid = lambda befehl, *a: (_ for _ in ()).throw(TimeoutError("x")) if befehl == "MOVE" else orig(befehl, *a)
+try:
+    ls.lauf(lo.lade_regeln(regeln), "portion", 5, lambda t: None)
+    ok(False, "dauerhaft kaputte Verbindung bricht ab")
+except ls.Abbruch:
+    ok(not g.papierkorb, "dauerhaft kaputte Verbindung: nach den Versuchen Abbruch, nichts verschoben")
+ls.lo.finde, ls.gmail_kandidaten = echt_finde, echt_gk
+ls.verbinde = echte_verbinde
+log = tmp / "casa" / "loeschen.log"
 ok(log.stat().st_mode & 0o077 == 0 and "gut@test" in log.read_text(), "Protokoll geschrieben, nur für Joe lesbar")
 
 # ---- Funde aus dem Review ----
