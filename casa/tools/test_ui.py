@@ -483,6 +483,8 @@ try:
         kopf = p.locator('.msg[open] summary .von').last.inner_text()
         ok(re.search(r'<[^>]+@[^>]+>', kopf) and re.search(r'an .*@', kopf), f'Mail-Kopf zeigt volle Adressen ({kopf[:90]!r})')
         ok('@' in p.locator('#antwort-an').inner_text(), f'Blase zeigt die volle Adresse ({p.locator("#antwort-an").inner_text()})')
+        ok(p.evaluate("antwortAn({tags:[], from:'Faust, Andrea <a@x.de>'})") == '"Faust, Andrea" <a@x.de>'
+           and p.evaluate("antwortAn({tags:[], from:'Shop.de – versendet. <i@x.de>'})") == '"Shop.de – versendet." <i@x.de>', 'Antwort-Ziel: Namen mit Komma/Punkt gequotet')
         ok(p.evaluate("antwortAn({tags:['sent'], to:['a@x.de'], from:'ich <ich@y.de>'})") == 'a@x.de' and p.evaluate("antwortAn({tags:[], reply_to:['r@x.de'], from:'b@x.de'})") == 'r@x.de', 'Antwort auf eigene Mail geht an den Empfänger')
         # Antwort-Blase unten in der Mail-Spalte
         bl = p.locator('#antwort')
@@ -521,9 +523,12 @@ try:
         # Senden mit Rückgängig: nichts geht raus, Entwurf bleibt
         sent0 = int(nm('count', 'tag:sent'))
         p.click('#schreiben button[type="submit"]'); time.sleep(0.3)
-        ok('Wird gesendet' in p.locator('#toast').inner_text() and p.locator('#schreiben textarea').is_disabled(), 'Senden: Balken „Wird gesendet … Rückgängig“, Formular gesperrt')
+        ok('Wird gesendet' in p.locator('#sendeleiste').inner_text() and p.locator('#schreiben textarea').is_disabled()
+           and p.locator('#schreiben button[name="verwerfen"]').is_disabled(), 'Senden: Leiste „Wird gesendet … Rückgängig“, Formular + Verwerfen gesperrt')
+        p.evaluate("toast('andere Meldung')"); time.sleep(0.1)
+        ok(p.locator('#sendeleiste button:has-text("Rückgängig")').is_visible(), 'andere Meldung verdeckt „Rückgängig“ nicht')
         if bilder: p.screenshot(path=str(bilder / 'breit-senden-rueckgaengig.png'))
-        p.click('#toast button:has-text("Rückgängig")'); time.sleep(2.5)
+        p.click('#sendeleiste button:has-text("Rückgängig")'); time.sleep(2.5)
         ok(gesendet() == [] and p.locator('#schreiben textarea').is_enabled() and p.locator('#schreiben textarea').input_value().startswith('Fake-Antwort'), 'Rückgängig: nichts gesendet, Entwurf wieder bearbeitbar')
         # Senden nach Ablauf der Frist
         p.fill('#schreiben input[name="cc"]', 'Bertha <bertha@example.org>, ')
@@ -539,9 +544,12 @@ try:
         # Antwort-Blase: Strg+Enter sendet nach der Frist
         p.click('#antwort-text'); p.fill('#antwort-text', 'Kurze Antwort aus der Blase')
         p.press('#antwort-text', 'Control+Enter'); time.sleep(0.3)
-        ok('Wird gesendet' in p.locator('#toast').inner_text(), 'Blase: Strg+Enter startet die Frist')
-        p.wait_for_function("document.querySelector('#toast').textContent.startsWith('Gesendet')", timeout=10000)
-        ok(len(gesendet()) == 2 and 'Kurze Antwort aus der Blase' in gesendet()[1].read_text() and 'Subject: Re: ' in gesendet()[1].read_text(), 'Blase: gesendet mit Re:-Betreff')
+        ok('Wird gesendet' in p.locator('#sendeleiste').inner_text() and p.locator('#antwort-weg').is_disabled(), 'Blase: Strg+Enter startet die Frist, Verwerfen gesperrt')
+        for _ in range(100):
+            if len(gesendet()) >= 2: break
+            time.sleep(0.1)
+        p.wait_for_function("!document.querySelector('#sendeleiste').classList.contains('offen')", timeout=10000)
+        ok(len(gesendet()) == 2 and 'Kurze Antwort aus der Blase' in gesendet()[1].read_text() and 'Subject: Re: ' in gesendet()[1].read_text(), f'Blase: gesendet mit Re:-Betreff ({len(gesendet())}, {gesendet()[-1].read_text()[:300] if gesendet() else ""!r}, toast={p.locator("#toast").inner_text()!r})')
         time.sleep(0.5)
         ok(p.locator('#antwort-text').input_value() == '' and p.locator('#antwort-senden').is_enabled(), 'Blase danach leer und wieder bereit')
         # Assistent an Codeman-Agent übergeben (Case wählen, Mail als Daten, Antwort im Assistenten)

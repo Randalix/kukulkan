@@ -142,8 +142,12 @@
   #sortieren-regel { width: 100%; }
   #toast { position: fixed; left: 50%; bottom: calc(18px + var(--unten)); transform: translateX(-50%); z-index: 90; display: none; gap: 6px; align-items: center; background: var(--text); color: var(--papier); padding: 6px 8px 6px 16px; border-radius: 12px; box-shadow: 0 6px 20px var(--schatten); font-size: 14px; max-width: calc(100vw - 24px); }
   #toast.offen { display: flex; }
+  #sendeleiste { position: fixed; left: 50%; bottom: calc(18px + var(--unten)); transform: translateX(-50%); z-index: 91; display: none; gap: 6px; align-items: center; background: var(--text); color: var(--papier); padding: 6px 8px 6px 16px; border-radius: 12px; box-shadow: 0 6px 20px var(--schatten); font-size: 14px; max-width: calc(100vw - 24px); }
+  #sendeleiste.offen { display: flex; }
+  #sendeleiste.offen ~ #toast.offen, body:has(#sendeleiste.offen) #toast.offen { bottom: calc(70px + var(--unten)); }
+  #sendeleiste span { padding-right: 6px; }
   #toast span { padding-right: 6px; }
-  #toast button { border: 0; background: transparent; color: var(--papier); font-weight: 650; padding: 6px 10px; border-radius: 8px; text-decoration: underline; white-space: nowrap; }
+  #toast button, #sendeleiste button { border: 0; background: transparent; color: var(--papier); font-weight: 650; padding: 6px 10px; border-radius: 8px; text-decoration: underline; white-space: nowrap; }
   #toast button:hover { background: color-mix(in srgb, var(--papier) 15%, transparent); }
   .pill { font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 6px; background: var(--papier2); color: var(--leise); }
   .pill.anz { background: transparent; border: 1px solid var(--linie); }
@@ -482,6 +486,7 @@
   <div id="sortieren-kats"></div>
   <button class="knopf" type="button" id="sortieren-regel" title="Der Assistent schlägt eine Regel für Mails wie diese vor">✦ Regel für solche Mails …</button>
 </dialog>
+<div id="sendeleiste" role="status" aria-live="polite"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -1133,14 +1138,16 @@ function sendeVerzoegert(daten, { gesperrt, fertig, zurueck }) {
   if (senden_laeuft) { toast('Es wird gerade schon gesendet – kurz warten'); return; }
   let rest = zustand.meta?.sendenVerzoegerung ?? 10;
   gesperrt(true);
-  const zeig = () => toast(`Wird gesendet an ${daten.an.split(/,\s*/).map(a => name(a) || a).join(', ')} … ${rest} s`, [['Rückgängig', abbrechen]], 1500);
+  const leiste = $('#sendeleiste');
+  const zeig = () => { leiste.replaceChildren(el('span', {}, `Wird gesendet … ${rest} s`), el('button', { type: 'button', onclick: abbrechen }, 'Rückgängig')); leiste.classList.add('offen'); };
+  const zu = () => leiste.classList.remove('offen');
   const uhr = setInterval(() => { rest -= 1; if (rest > 0) zeig(); else { clearInterval(uhr); los(); } }, 1000);
-  function abbrechen() { clearInterval(uhr); senden_laeuft = null; gesperrt(false); zurueck?.(); toast('Nicht gesendet – Entwurf ist wieder da'); }
+  function abbrechen() { if (senden_laeuft?.abbrechen !== abbrechen) return; clearInterval(uhr); zu(); senden_laeuft = null; gesperrt(false); zurueck?.(); toast('Nicht gesendet – Entwurf ist wieder da'); }
   async function los() {
     senden_laeuft = { abbrechen: () => { } };   // ab hier nicht mehr rückgängig
-    toast('Sende …', [], 60000);
-    try { const r = await post('/casa/api/senden', daten); senden_laeuft = null; gesperrt(false); fertig(r); toast(r.warnung || 'Gesendet'); }
-    catch (e) { senden_laeuft = null; gesperrt(false); zurueck?.(); toast('Nicht gesendet: ' + e.message, [], 12000); }
+    leiste.replaceChildren(el('span', {}, 'Sende …'));
+    try { const r = await post('/casa/api/senden', daten); zu(); senden_laeuft = null; gesperrt(false); fertig(r); toast(r.warnung || 'Gesendet'); }
+    catch (e) { zu(); senden_laeuft = null; gesperrt(false); zurueck?.(); toast((/Status unklar/.test(e.message) ? '' : 'Nicht gesendet: ') + e.message, [], 15000); }
   }
   senden_laeuft = { abbrechen };
   if (rest <= 0) { clearInterval(uhr); los(); } else zeig();
@@ -1163,7 +1170,7 @@ function schreiben(basis, vorlage = null) {
       (() => { const t = el('textarea', { name: 'body' }); t.value = v.text; return t; })()),
     el('div', { class: 'umschalter' },
       el('button', { class: 'knopf primaer', type: 'submit', disabled: aus, title: aus ? 'Senden ist aus' : 'Strg+Enter' }, 'Senden'),
-      el('button', { class: 'knopf', type: 'button', onclick: () => zustand.thread ? oeffne(zustand.thread, false) : leer() }, 'Verwerfen')),
+      el('button', { class: 'knopf', type: 'button', name: 'verwerfen', onclick: () => zustand.thread ? oeffne(zustand.thread, false) : leer() }, 'Verwerfen')),
     el('p', { class: 'hinweis', id: 'schreiben-hinweis' }, aus ? 'Senden ist aus.' : `Nach dem Klick ${zustand.meta?.sendenVerzoegerung ?? 10} s Zeit für „Rückgängig“.`));
   const f = form.elements;
   const daten = () => ({ von: f.von.value, an: f.to.value.trim().replace(/,\s*$/, ''), cc: f.cc.value.trim().replace(/,\s*$/, ''),
@@ -1173,7 +1180,7 @@ function schreiben(basis, vorlage = null) {
     const d = daten();
     if (!d.an) { $('#schreiben-hinweis').textContent = 'Wem? „An“ ist leer.'; f.to.focus(); return; }
     sendeVerzoegert(d, {
-      gesperrt: an => { form.querySelector('fieldset').disabled = an; form.querySelector('[type=submit]').disabled = an; if (an) form.dataset.sendet = ''; else delete form.dataset.sendet; },
+      gesperrt: an => { form.querySelector('fieldset').disabled = an; form.querySelector('[type=submit]').disabled = an; form.querySelector('[name=verwerfen]').disabled = an; if (an) form.dataset.sendet = ''; else delete form.dataset.sendet; },
       fertig: () => { if (form.isConnected) { thread ? oeffne(thread, false) : leer(); } if (thread) ladeMetaBald(); },
       zurueck: () => { if (!form.isConnected) schreiben(basis, d); },
     });
@@ -1308,15 +1315,17 @@ function sucheVorschlaege(inp, tags) {
 /* Antwort-Blase: Entwurf je Unterhaltung (im Speicher), Strg+Enter sendet, Esc klappt zu */
 const entwuerfe = new Map();
 // Antwort-Ziel: bei eigener (gesendeter) Mail deren Empfänger, sonst Reply-To bzw. Absender
-const antwortAn = m => (m.tags.includes('sent') && m.to?.length ? m.to.join(', ') : (m.reply_to?.[0] || m.from));
+const quote = a => { const t = (a || '').trim(), r = t.match(/^(.*?)\s*<([^<>]+)>$/); if (!r) return t; const n = r[1].replace(/["\\]/g, '').trim(); return n ? `"${n}" <${r[2]}>` : r[2]; };
+const antwortListe = m => (m.tags.includes('sent') && m.to?.length ? m.to : [m.reply_to?.[0] || m.from]);
+const antwortAn = m => antwortListe(m).map(quote).join(', ');
 const letzteMail = () => { const l = zustand.msgs.filter(m => !m.tags.includes('deleted')); return l[l.length - 1]; };
 function antwortHoehe() { const t = $('#antwort-text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, innerHeight * 0.6) + 'px'; }
 function antwortZeigen() {
   const f = $('#antwort'), m = zustand.thread && !zustand.schreiben ? letzteMail() : null;
   f.hidden = !m; if (!m) return;
-  const an = antwortAn(m);
-  $('#antwort-an').textContent = 'An ' + an.split(/,\s*/).map(voll).join(', ');
-  $('#antwort-text').placeholder = `${name(an.split(',')[0]) || an} antworten …`;
+  const an = antwortListe(m);
+  $('#antwort-an').textContent = 'An ' + an.map(voll).join(', ');
+  $('#antwort-text').placeholder = `${name(an[0]) || an[0]} antworten …`;
   $('#antwort-text').value = entwuerfe.get(zustand.thread) || '';
   absenderOptionen($('#antwort-von'), absenderFuer(m));
   const aus = !sendenAn();
@@ -1347,7 +1356,7 @@ $('#antwort').addEventListener('submit', e => {
   const betreff = /^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || '');
   const d = { von: $('#antwort-von').value, an: antwortAn(m), cc: '', betreff, text: t.value, ref: m.notmuch_id };
   sendeVerzoegert(d, {
-    gesperrt: an => { t.readOnly = an; $('#antwort-senden').disabled = an; $('#antwort-von').disabled = an; if (an) f.dataset.sendet = ''; else delete f.dataset.sendet; },
+    gesperrt: an => { t.readOnly = an; $('#antwort-senden').disabled = an; $('#antwort-von').disabled = an; $('#antwort-weg').disabled = an; $('#antwort-gross').disabled = an; if (an) f.dataset.sendet = ''; else delete f.dataset.sendet; },
     fertig: () => { entwuerfe.delete(tid); if (zustand.thread === tid) { t.value = ''; antwortZu(true); oeffne(tid, false); } ladeMetaBald(); },
     zurueck: () => { if (zustand.thread !== tid) entwuerfe.set(tid, d.text); },
   });

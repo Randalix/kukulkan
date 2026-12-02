@@ -35,7 +35,10 @@ KONTEN: List[Dict[str, str]] = [
     {"email": "johannes@riotpixels.de", "name": "Johannes Heintz",
      "msmtp": "johannes@riotpixels.de", "ablage": "johannes@riotpixels.de/Sent"},
 ]
-TIMEOUT = 60
+# Unter dem Proxy-Timeout (NPM/nginx 60 s) bleiben, sonst meldet der Browser einen Fehler,
+# obwohl die Mail raus ist (Review 02.12.)
+TIMEOUT = 40
+DB_VERSUCHE = 6   # × 0,5 s auf die notmuch-Schreibsperre
 ADRESSE = re.compile(r"^[^@\s<>,;\"]+@[^@\s<>,;\"]+\.[^@\s<>,;\"]+$")
 POLICY = email.policy.default
 
@@ -76,7 +79,7 @@ def _empfaenger(feld: str, wert: str) -> List[str]:
     return aus
 
 
-def _db_schreiben(versuche: int = 20) -> notmuch2.Database:
+def _db_schreiben(versuche: int = DB_VERSUCHE) -> notmuch2.Database:
     letzter = None
     for _ in range(versuche):
         try:
@@ -117,7 +120,13 @@ def baue(daten: Dict[str, Any]) -> tuple:
     if not text.strip():
         raise SendeFehler("Die Mail ist leer")
     bezug = _bezug(daten.get("ref") or "")
+    try:
+        return _bauen(konto, an, cc, betreff, text, bezug)
+    except (ValueError, UnicodeError) as e:   # z. B. \x85/\u2028 im Betreff, kaputte Zeichen im Text
+        raise SendeFehler(f"Ungültige Zeichen: {e}") from e
 
+
+def _bauen(konto, an, cc, betreff, text, bezug) -> tuple:
     msg = email.message.EmailMessage(policy=POLICY)
     msg["From"] = email.utils.formataddr((konto["name"], konto["email"]))
     msg["To"] = ", ".join(an)
@@ -130,6 +139,7 @@ def baue(daten: Dict[str, Any]) -> tuple:
         msg["In-Reply-To"] = f"<{bezug['id']}>"
         msg["References"] = f"{bezug['refs']} <{bezug['id']}>".strip()
     msg.set_content(text.replace("\r\n", "\n"))
+    msg.as_bytes(policy=POLICY)   # Kodierfehler hier (→ 400), nicht erst beim Senden
     alle = [email.utils.parseaddr(x)[1] for x in an + cc]
     return msg, konto, alle, bezug
 
@@ -165,7 +175,8 @@ def senden(daten: Dict[str, Any]) -> Dict[str, Any]:
         p = subprocess.run(befehl, input=msg.as_bytes(policy=POLICY), capture_output=True,
                            timeout=TIMEOUT, check=False)
     except subprocess.TimeoutExpired as e:
-        raise VersandFehler(f"msmtp antwortet nicht ({TIMEOUT} s) – nicht gesendet") from e
+        raise VersandFehler(f"msmtp antwortete nicht in {TIMEOUT} s – Status unklar. "
+                            "Erst im Ordner „Gesendet“ nachsehen, bevor du nochmal sendest.") from e
     except OSError as e:
         raise VersandFehler(f"msmtp nicht startbar: {e}") from e
     if p.returncode != 0:

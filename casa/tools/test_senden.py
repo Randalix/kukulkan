@@ -87,6 +87,11 @@ r = post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "betreff": "Hi\nBcc: o
 ok(r.status_code == 400, "Zeilenumbruch im Betreff → 400")
 ok(post({"von": "j.heintz.90@gmail.com", "an": "a@b.de\nBcc: opfer@x.de", "text": "x"}).status_code == 400, "Zeilenumbruch in An → 400")
 ok(post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "text": "  "}).status_code == 400, "leere Mail → 400")
+ok(post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "betreff": "a\u2028b", "text": "x"}).status_code == 400, "U+2028 im Betreff → 400 (nicht 500)")
+ok(post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "text": "x\ud800"}).status_code == 400, "kaputtes Zeichen im Text → 400")
+ok(post({"von": "j.heintz.90@gmail.com", "an": '"Faust, Andrea" <a@b.de>, "Shop.de – versendet." <i@x.de>', "text": "x"}).status_code == 200,
+   "gequotete Namen mit Komma/Punkt → 200")
+(tmp / "gesendet-0.json").unlink()
 ok(c.get("/api/send").status_code == 403, "Upstream /api/send bleibt gesperrt")
 ok(gesendet() == [], "nichts gesendet")
 
@@ -127,7 +132,7 @@ ok(r.status_code == 502 and "authentication failed" in r.get_json()["fehler"], f
 (tmp / "modus").write_text("haengt")
 senden.TIMEOUT = 2
 r = post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "text": "x"})
-ok(r.status_code == 502 and "antwortet nicht" in r.get_json()["fehler"], "Timeout → 502, kein Hängen")
+ok(r.status_code == 502 and "Status unklar" in r.get_json()["fehler"], "Timeout → 502 „Status unklar“, kein Hängen")
 ok(len(gesendet()) == 2, "bei Fehlern nichts abgelegt")
 r = post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "text": "x", "ref": "gibtsnicht@x"})
 ok(r.status_code == 400, "unbekannte Bezugs-Mail → 400")
