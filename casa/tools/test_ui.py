@@ -552,6 +552,35 @@ try:
         ok(len(gesendet()) == 2 and 'Kurze Antwort aus der Blase' in gesendet()[1].read_text() and 'Subject: Re: ' in gesendet()[1].read_text(), f'Blase: gesendet mit Re:-Betreff ({len(gesendet())}, {gesendet()[-1].read_text()[:300] if gesendet() else ""!r}, toast={p.locator("#toast").inner_text()!r})')
         time.sleep(0.5)
         ok(p.locator('#antwort-text').input_value() == '' and p.locator('#antwort-senden').is_enabled(), 'Blase danach leer und wieder bereit')
+        # Weiterleiten mit Original-Anhängen (abwählbar) + eigener Datei
+        p.evaluate('document.activeElement.blur()'); such(p, 'attachment:test.csv'); p.wait_for_selector('.thr'); p.locator('.thr').first.click()
+        p.wait_for_selector('#weiterleiten:visible', timeout=5000)
+        p.click('#weiterleiten'); p.wait_for_selector('#schreiben')
+        ok(p.locator('#schreiben input[name="subject"]').input_value().startswith('Fwd: ') and p.locator('#schreiben input[name="to"]').input_value() == ''
+           and p.evaluate("document.activeElement.name") == 'to', 'Weiterleiten: Fwd:-Betreff, An leer und fokussiert')
+        ok('Weitergeleitete Nachricht' in p.locator('#schreiben textarea').input_value(), 'Weiterleiten: Kopf + Originaltext im Text')
+        kb = p.locator('#schreiben input[name="weiter"]')
+        namen = [p.locator('#schreiben label.datei').nth(i).inner_text().strip('📎 ') for i in range(kb.count())]
+        ok(kb.count() == 3 and all(kb.nth(i).is_checked() for i in range(3)), f'Original-Anhänge vorgewählt ({namen})')
+        kb.nth(1).uncheck()
+        p.locator('#schreiben input[type="file"]').set_input_files([{'name': 'eigen.txt', 'mimeType': 'text/plain', 'buffer': 'Hallo Datei'.encode()}])
+        ok(p.locator('#schreiben .anh-zeile span.datei').count() == 1 and 'eigen.txt' in p.locator('#schreiben .anh-zeile span.datei').inner_text(), 'eigene Datei erscheint in der Liste')
+        p.locator('#schreiben input[type="file"]').set_input_files([{'name': 'weg.bin', 'mimeType': 'application/octet-stream', 'buffer': b'x'}])
+        p.locator('#schreiben .anh-zeile span.datei', has_text='weg.bin').locator('button').click()
+        ok(p.locator('#schreiben .anh-zeile span.datei').count() == 1, '✕ entfernt eine Datei')
+        if bilder: p.screenshot(path=str(bilder / 'breit-weiterleiten.png'))
+        p.fill('#schreiben input[name="to"]', 'Clara <clara@example.org>')
+        n = len(gesendet()); p.click('#schreiben button[type="submit"]')
+        for _ in range(100):
+            if len(gesendet()) > n: break
+            time.sleep(0.1)
+        roh_mail = gesendet()[-1].read_text() if len(gesendet()) > n else ''
+        em = email.message_from_bytes(roh_mail.split('\n', 1)[-1].encode(), policy=email.policy.default) if roh_mail else None
+        at = [a.get_filename() for a in em.iter_attachments()] if em else []
+        ok(em is not None and at == [namen[0], namen[2], 'eigen.txt'], f'Weitergeleitet mit gewählten Original-Anhängen + eigener Datei ({at})')
+        ok(em is not None and em['In-Reply-To'] is None and em['Subject'].startswith('Fwd: '), 'Weiterleiten ohne In-Reply-To')
+        p.wait_for_function("!document.querySelector('#sendeleiste').classList.contains('offen')", timeout=10000); time.sleep(0.5)
+        ok(p.locator('#schreiben').count() == 0, 'Editor nach dem Weiterleiten zu')
         # Assistent an Codeman-Agent übergeben (Case wählen, Mail als Daten, Antwort im Assistenten)
         p.click('#mail-scroll button:has-text("Verwerfen")') if p.locator('#mail-scroll button:has-text("Verwerfen")').count() else None
         time.sleep(0.4)

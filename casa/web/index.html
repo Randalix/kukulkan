@@ -186,6 +186,14 @@
   .anh { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
   .anh a { text-decoration: none; color: var(--text); border: 1px solid var(--linie); border-radius: 8px; padding: 4px 8px; font-size: 13px; background: var(--papier); }
   .anh a:hover { border-color: var(--akzent); }
+  .anh-zeile { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .anh-zeile .datei { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--linie); border-radius: 8px; padding: 2px 4px 2px 8px; font-size: 13px; background: var(--karte); }
+  .anh-zeile .datei small { color: var(--leise); }
+  .anh-zeile .datei button { border: 0; background: transparent; color: var(--leise); padding: 2px 6px; cursor: pointer; }
+  .anh-zeile label.datei { cursor: pointer; padding-right: 8px; }
+  .schreiben .anh-zeile label.datei { display: inline-flex; color: var(--text); gap: 6px; }
+  .schreiben .anh-zeile label.datei input { width: auto; margin: 0; padding: 0; }
+  .schreiben.ziehen { outline: 2px dashed var(--akzent); outline-offset: -6px; }
   .platzhalter { margin: auto; text-align: center; color: var(--leise); padding: 40px 20px; }
   .platzhalter svg { width: 56px; height: 56px; stroke: var(--linie); fill: none; stroke-width: 1.5; }
 
@@ -423,6 +431,7 @@
       <div class="mailkopf-aktionen" id="mail-aktionen" hidden>
         <select id="kat-wahl" aria-label="Kategorie dieser Unterhaltung"><option value="">Kategorie …</option></select>
         <button class="knopf" type="button" id="antworten" title="Antworten (r)"><span class="ic">↩</span><span class="txt">Antworten</span></button>
+        <button class="knopf" type="button" id="weiterleiten" title="Weiterleiten (f)"><span class="ic">↪</span><span class="txt">Weiterleiten</span></button>
         <button class="knopf" type="button" id="archivieren" title="Aus dem Posteingang nehmen (e)"><span class="ic">✓</span><span class="txt">Archiv</span></button>
         <button class="knopf" type="button" id="unwichtig-knopf" title="Kategorie wählen (-)" aria-haspopup="dialog"><span class="ic">↓</span><span class="txt">Sortieren</span></button>
         <button class="knopf" type="button" id="spam-knopf" title="Als Spam markieren (!)"><span class="ic">⚠</span><span class="txt">Spam</span></button>
@@ -1152,44 +1161,87 @@ function sendeVerzoegert(daten, { gesperrt, fertig, zurueck }) {
   senden_laeuft = { abbrechen };
   if (rest <= 0) { clearInterval(uhr); los(); } else zeig();
 }
-function schreiben(basis, vorlage = null) {
+const MAX_ANHANG = 18 * 1024 * 1024;   // wie casa/senden.py
+const groesse = n => n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB';
+const alsBase64 = f => new Promise((ok, nein) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',', 2)[1] || ''); r.onerror = () => nein(r.error); r.readAsDataURL(f); });
+function weiterKopf(m) {
+  const z = [['Von', voll(m.from)], ['Datum', new Date(m.date).toString() !== 'Invalid Date' ? new Date(m.date).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : m.date],
+             ['Betreff', m.subject || ''], ['An', (m.to || []).map(voll).join(', ')]];
+  if (m.cc?.length) z.push(['Cc', m.cc.map(voll).join(', ')]);
+  return '\n\n---------- Weitergeleitete Nachricht ----------\n' + z.map(([k, v]) => `${k}: ${v}`).join('\n') + '\n\n' + (m.body['text/plain'] || '');
+}
+// art: 'neu' | 'antwort' | 'weiterleiten'
+function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu') {
   zustand.schreiben = basis ? basis.notmuch_id : 'neu';
-  const re = basis ? (/^re:/i.test(basis.subject || '') ? basis.subject : 'Re: ' + (basis.subject || '')) : '';
-  const zitat = basis ? '\n\n' + (name(basis.from) || basis.from) + ' schrieb:\n' + (basis.body['text/plain'] || '').split('\n').map(z => '> ' + z).join('\n') : '';
-  const v = vorlage || { von: absenderFuer(basis), an: basis ? antwortAn(basis) : '', cc: '', betreff: re, text: zitat };
+  const fwd = art === 'weiterleiten';
+  const re = !basis ? '' : fwd ? (/^(fwd?|wg):/i.test(basis.subject || '') ? basis.subject : 'Fwd: ' + (basis.subject || ''))
+    : (/^re:/i.test(basis.subject || '') ? basis.subject : 'Re: ' + (basis.subject || ''));
+  const zitat = !basis ? '' : fwd ? weiterKopf(basis) : '\n\n' + (name(basis.from) || basis.from) + ' schrieb:\n' + (basis.body['text/plain'] || '').split('\n').map(z => '> ' + z).join('\n');
+  const orig = fwd ? (basis.attachments || []) : [];
+  const v = vorlage || { von: absenderFuer(basis), an: basis && !fwd ? antwortAn(basis) : '', cc: '', betreff: re, text: zitat, dateien: [], weiter: orig.map((_, i) => i) };
+  const dateien = [...(v.dateien || [])];
   $('#mail-titel').textContent = basis ? re : 'Neue Mail';
   $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
   const aus = !sendenAn();
   const thread = zustand.thread;
+  const waehler = el('input', { type: 'file', multiple: true, hidden: true });
+  const liste = el('div', { class: 'anh-zeile' });
+  const origListe = orig.map((a, i) => el('label', { class: 'datei', title: 'Anhang der Original-Mail mitschicken' },
+    el('input', { type: 'checkbox', name: 'weiter', value: String(i), checked: (v.weiter || []).includes(i) }), '📎 ' + a.filename));
+  const hinweis = el('p', { class: 'hinweis', id: 'schreiben-hinweis' }, aus ? 'Senden ist aus.' : `Nach dem Klick ${zustand.meta?.sendenVerzoegerung ?? 10} s Zeit für „Rückgängig“.`);
+  const zeigeDateien = () => {
+    const summe = dateien.reduce((n, f) => n + f.size, 0);
+    liste.replaceChildren(
+      el('button', { class: 'knopf klein', type: 'button', onclick: () => waehler.click(), title: 'Dateien anhängen (oder ins Formular ziehen)' }, '📎 Anhang'),
+      ...origListe,
+      ...dateien.map((f, i) => el('span', { class: 'datei' }, f.name, el('small', {}, groesse(f.size)),
+        el('button', { type: 'button', 'aria-label': f.name + ' entfernen', onclick: () => { dateien.splice(i, 1); zeigeDateien(); } }, '✕'))));
+    if (summe > MAX_ANHANG) hinweis.textContent = `Anhänge zu groß: ${groesse(summe)} (höchstens 18 MB)`;
+  };
+  const dazu = fs => { dateien.push(...fs); zeigeDateien(); };
+  waehler.addEventListener('change', () => { dazu([...waehler.files]); waehler.value = ''; });
   const form = el('form', { class: 'schreiben', id: 'schreiben' },
     el('fieldset', {},
       el('label', {}, 'Von', absenderOptionen(el('select', { name: 'von' }), v.von)),
       el('label', {}, 'An', kontaktFeld('to', v.an)),
       el('label', {}, 'Cc', kontaktFeld('cc', v.cc)),
       el('label', {}, 'Betreff', el('input', { name: 'subject', type: 'text', value: v.betreff })),
-      (() => { const t = el('textarea', { name: 'body' }); t.value = v.text; return t; })()),
+      (() => { const t = el('textarea', { name: 'body' }); t.value = v.text; return t; })(),
+      liste, waehler),
     el('div', { class: 'umschalter' },
       el('button', { class: 'knopf primaer', type: 'submit', disabled: aus, title: aus ? 'Senden ist aus' : 'Strg+Enter' }, 'Senden'),
       el('button', { class: 'knopf', type: 'button', name: 'verwerfen', onclick: () => zustand.thread ? oeffne(zustand.thread, false) : leer() }, 'Verwerfen')),
-    el('p', { class: 'hinweis', id: 'schreiben-hinweis' }, aus ? 'Senden ist aus.' : `Nach dem Klick ${zustand.meta?.sendenVerzoegerung ?? 10} s Zeit für „Rückgängig“.`));
+    hinweis);
+  zeigeDateien();
+  // Dateien ins Formular ziehen
+  form.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files') && form.dataset.sendet == null) { e.preventDefault(); form.classList.add('ziehen'); } });
+  form.addEventListener('dragleave', e => { if (!form.contains(e.relatedTarget)) form.classList.remove('ziehen'); });
+  form.addEventListener('drop', e => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); form.classList.remove('ziehen'); if (form.dataset.sendet == null) dazu([...e.dataTransfer.files]); });
   const f = form.elements;
+  const weiter = () => [...form.querySelectorAll('input[name="weiter"]:checked')].map(x => Number(x.value));
   const daten = () => ({ von: f.von.value, an: f.to.value.trim().replace(/,\s*$/, ''), cc: f.cc.value.trim().replace(/,\s*$/, ''),
-    betreff: f.subject.value, text: f.body.value, ref: basis ? basis.notmuch_id : '' });
-  form.addEventListener('submit', e => {
+    betreff: f.subject.value, text: f.body.value, ref: basis ? basis.notmuch_id : '', art, weiter: weiter() });
+  form.addEventListener('submit', async e => {
     e.preventDefault(); if (aus || form.dataset.sendet != null) return;
     const d = daten();
-    if (!d.an) { $('#schreiben-hinweis').textContent = 'Wem? „An“ ist leer.'; f.to.focus(); return; }
+    if (!d.an) { hinweis.textContent = 'Wem? „An“ ist leer.'; f.to.focus(); return; }
+    if (dateien.reduce((n, x) => n + x.size, 0) > MAX_ANHANG) { hinweis.textContent = 'Anhänge zu groß (höchstens 18 MB zusammen)'; return; }
+    form.dataset.sendet = '';   // gegen Doppelklick, solange die Dateien gelesen werden
+    try { d.anhaenge = await Promise.all(dateien.map(async x => ({ name: x.name, typ: x.type || 'application/octet-stream', daten: await alsBase64(x) }))); }
+    catch (x) { delete form.dataset.sendet; hinweis.textContent = 'Anhang nicht lesbar: ' + x.message; return; }
+    delete form.dataset.sendet;
+    const sicher = { ...d, dateien: [...dateien] }; delete sicher.anhaenge;
     sendeVerzoegert(d, {
       gesperrt: an => { form.querySelector('fieldset').disabled = an; form.querySelector('[type=submit]').disabled = an; form.querySelector('[name=verwerfen]').disabled = an; if (an) form.dataset.sendet = ''; else delete form.dataset.sendet; },
       fertig: () => { if (form.isConnected) { thread ? oeffne(thread, false) : leer(); } if (thread) ladeMetaBald(); },
-      zurueck: () => { if (!form.isConnected) schreiben(basis, d); },
+      zurueck: () => { if (!form.isConnected) schreiben(basis, sicher, art); },
     });
   });
   f.body.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
   $('#mail-scroll').replaceChildren(form);
   if (!schmal.matches) setModus('lesen');
   ansicht('mail');
-  if (!vorlage) $('#schreiben textarea').setSelectionRange(0, 0);
+  if (!vorlage) { if (fwd) f.to.focus(); else $('#schreiben textarea').setSelectionRange(0, 0); }
 }
 /* Kontakt-Vorschläge (An/Cc): letztes Stück nach dem Komma → /casa/api/kontakte */
 function kontaktFeld(feld, wert) {
@@ -1354,7 +1406,7 @@ $('#antwort').addEventListener('submit', e => {
   if (f.dataset.sendet != null || !m) return;
   if (!t.value.trim()) { $('#antwort-hinweis').textContent = 'Erst etwas schreiben'; t.focus(); return; }
   const betreff = /^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || '');
-  const d = { von: $('#antwort-von').value, an: antwortAn(m), cc: '', betreff, text: t.value, ref: m.notmuch_id };
+  const d = { von: $('#antwort-von').value, an: antwortAn(m), cc: '', betreff, text: t.value, ref: m.notmuch_id, art: 'antwort' };
   sendeVerzoegert(d, {
     gesperrt: an => { t.readOnly = an; $('#antwort-senden').disabled = an; $('#antwort-von').disabled = an; $('#antwort-weg').disabled = an; $('#antwort-gross').disabled = an; if (an) f.dataset.sendet = ''; else delete f.dataset.sendet; },
     fertig: () => { entwuerfe.delete(tid); if (zustand.thread === tid) { t.value = ''; antwortZu(true); oeffne(tid, false); } ladeMetaBald(); },
@@ -1483,6 +1535,7 @@ schmal.addEventListener('change', lupeZiel); lupeZiel();
 try { localStorage.removeItem('filter-offen'); } catch { }   // früher gemerkt → blieb dauerhaft offen
 $('#suche').addEventListener('blur', () => { if (schmal.matches) setTimeout(() => { if (document.activeElement !== $('#suche') && document.activeElement !== $('#such-auf')) sucheAuf(false); }, 150); });
 $('#suche').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); $('#suche').blur(); if (schmal.matches) sucheAuf(false); else filterAuf(false); } });
+$('#weiterleiten').addEventListener('click', () => { const m = letzteMail(); if (m) schreiben(m, null, 'weiterleiten'); });
 $('#antworten').addEventListener('click', () => { if (!$('#antwort').hidden) $('#antwort-text').focus(); else { const m = letzteMail(); if (m) schreiben(m); } });
 $('#archivieren').addEventListener('click', () => aktion([zustand.thread], 'archiv'));
 $('#unwichtig-knopf').addEventListener('click', () => sortierDialog([zustand.thread]));
@@ -1733,6 +1786,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'Escape') { if (zustand.auswahl.size) auswahlLeeren(); else if (!schmal.matches && document.body.dataset.modus === 'lesen') setModus('uebersicht', true); }
   else if (e.key === '/') { e.preventDefault(); if (vollLesen()) setModus('uebersicht'); if (schmal.matches) sucheAuf(true); else filterAuf(true); }
   else if (e.key === 'r' && zustand.thread && !$('#antwort').hidden) { e.preventDefault(); $('#antwort-text').focus(); }
+  else if (e.key === 'f' && zustand.thread && !zustand.schreiben) { const m = letzteMail(); if (m) { e.preventDefault(); schreiben(m, null, 'weiterleiten'); } }
   else if (e.key === 's') { e.preventDefault(); sortieren(); }
   else if (e.key === 'a') { e.preventDefault(); kiOeffnen(); $('#ki-text').focus(); }
 });

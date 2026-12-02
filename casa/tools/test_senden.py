@@ -51,6 +51,15 @@ for s in ("cur", "new", "tmp"):
     "From: Girav <webshop@girav.de>\nTo: Johannes Heintz <j.heintz.90@gmail.com>\n"
     "Subject: Ihre Bestellung\nMessage-ID: <orig-1@girav.de>\nReferences: <alt-0@girav.de>\n"
     "Date: Mon, 1 Dec 2026 10:00:00 +0000\n\nHallo\n")
+# Original mit zwei Anhängen (PDF-Bytes + Latin-1-Text) zum Weiterleiten
+(box / "cur" / "1700000001.2.test:2,").write_bytes(
+    b"From: Shop <shop@example.org>\nTo: j.heintz.90@gmail.com\nSubject: Rechnung\nMessage-ID: <rechnung-1@example.org>\n"
+    b"Date: Mon, 1 Dec 2026 11:00:00 +0000\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=XX\n\n"
+    b"--XX\nContent-Type: text/plain; charset=utf-8\n\nAnbei die Rechnung.\n"
+    b"--XX\nContent-Type: application/pdf\nContent-Disposition: attachment; filename=\"rechnung.pdf\"\nContent-Transfer-Encoding: base64\n\n"
+    + __import__("base64").b64encode(b"%PDF-1.4 fake\x00\xff") + b"\n"
+    b"--XX\nContent-Type: text/plain; charset=latin-1\nContent-Disposition: attachment; filename=\"notiz.txt\"\nContent-Transfer-Encoding: base64\n\n"
+    + __import__("base64").b64encode("Grüße".encode("latin-1")) + b"\n--XX--\n")
 subprocess.run(["notmuch", "new", "--quiet"], check=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -125,7 +134,54 @@ ok("In-Reply-To" not in gesendet()[1]["mail"], "keine Threading-Köpfe")
 with notmuch2.Database() as db:
     ok("/johannes@riotpixels.de/Sent/cur/" in str(db.find(d["id"]).path), "Kopie in Sent/cur (mbsync lädt hoch)")
 
+print("Anhänge")
+import base64  # noqa: E402
+b64 = lambda b: base64.b64encode(b).decode()
+def letzte_mail():
+    return email.message_from_bytes(gesendet()[-1]["mail"].encode("utf8", "surrogateescape"), policy=email.policy.default)
+n0 = len(gesendet())
+r = post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "betreff": "Mit Anhang", "text": "Siehe Anhang",
+          "anhaenge": [{"name": "C:\\Users\\x\\Bild ä.png", "typ": "image/png", "daten": b64(b"\x89PNG\r\n\x1a\nDATEN")}]})
+m = letzte_mail()
+at = list(m.iter_attachments())
+ok(r.status_code == 200 and len(gesendet()) == n0 + 1, f"Anhang gesendet ({r.get_json()})")
+ok(len(at) == 1 and at[0].get_filename() == "Bild ä.png" and at[0].get_content_type() == "image/png"
+   and at[0].get_content() == b"\x89PNG\r\n\x1a\nDATEN", "Anhang: Name ohne Pfad, Typ, Bytes unverändert")
+ok(m.get_body(("plain",)).get_content().strip() == "Siehe Anhang", "Text bleibt Hauptteil")
+for daten, was in [({"anhaenge": [{"name": "x", "daten": "%%%kein base64"}]}, "kaputtes Base64"),
+                   ({"anhaenge": [{"name": "", "daten": b64(b"x")}]}, "leerer Dateiname"),
+                   ({"anhaenge": [{"name": "a\nb", "daten": b64(b"x")}]}, "Zeilenumbruch im Dateinamen"),
+                   ({"anhaenge": "x"}, "anhaenge keine Liste"),
+                   ({"weiter": [0], "ref": "rechnung-1@example.org", "art": "antwort"}, "Original-Anhänge ohne Weiterleiten"),
+                   ({"art": "weiterleiten"}, "Weiterleiten ohne Bezug"),
+                   ({"art": "quatsch"}, "unbekannte Art")]:
+    ok(post(dict({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "text": "x"}, **daten)).status_code == 400, f"{was} → 400")
+alt_max = senden.MAX_ANHANG; senden.MAX_ANHANG = 10
+ok(post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "text": "x", "anhaenge": [{"name": "g", "daten": b64(b"x" * 11)}]}).status_code == 400, "zu groß → 400")
+senden.MAX_ANHANG = alt_max
+ok(len(gesendet()) == n0 + 1, "bei Ablehnung nichts gesendet")
+
+print("Weiterleiten")
+import kukulkan  # noqa: E402
+with notmuch2.Database() as db:
+    pfad = str(db.find("rechnung-1@example.org").path)
+k_namen = [a["filename"] for a in kukulkan.get_attachments(email.message_from_binary_file(open(pfad, "rb"), policy=email.policy.default))]
+ok([a[0] for a in senden._original_anhaenge(pfad, list(range(len(k_namen))))] == k_namen, f"Original-Anhänge zählen wie kukulkan ({k_namen})")
+r = post({"von": "j.heintz.90@gmail.com", "an": "c@d.de", "betreff": "Fwd: Rechnung", "text": "Zur Info\n\n---------- Weitergeleitet ----------",
+          "art": "weiterleiten", "ref": "rechnung-1@example.org", "weiter": [1],
+          "anhaenge": [{"name": "extra.txt", "typ": "text/plain", "daten": b64(b"extra")}]})
+m = letzte_mail(); at = list(m.iter_attachments())
+ok(r.status_code == 200, f"Weiterleiten 200 ({r.get_json()})")
+ok([a.get_filename() for a in at] == ["notiz.txt", "extra.txt"], f"nur gewählter Original-Anhang + eigener ({[a.get_filename() for a in at]})")
+ok(at[0].get_payload(decode=True) == "Grüße".encode("latin-1"), "Original-Anhang Bytes unverändert (Latin-1)")
+ok(m["In-Reply-To"] is None and m["References"] is None and m["Subject"] == "Fwd: Rechnung", "Weiterleiten ohne Threading-Köpfe")
+with notmuch2.Database() as db:
+    tags = set(db.find("rechnung-1@example.org").tags)
+ok("passed" in tags and "replied" not in tags, "Original bekommt passed")
+ok(post({"von": "j.heintz.90@gmail.com", "an": "c@d.de", "text": "x", "art": "weiterleiten", "ref": "rechnung-1@example.org", "weiter": [5]}).status_code == 400, "Original-Anhang außerhalb → 400")
+
 print("Fehler")
+n_vor_fehlern = len(gesendet())
 (tmp / "modus").write_text("fehler")
 r = post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "text": "x"})
 ok(r.status_code == 502 and "authentication failed" in r.get_json()["fehler"], f"msmtp-Fehler → 502 mit Meldung ({r.get_json()})")
@@ -133,7 +189,7 @@ ok(r.status_code == 502 and "authentication failed" in r.get_json()["fehler"], f
 senden.TIMEOUT = 2
 r = post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "text": "x"})
 ok(r.status_code == 502 and "Status unklar" in r.get_json()["fehler"], "Timeout → 502 „Status unklar“, kein Hängen")
-ok(len(gesendet()) == 2, "bei Fehlern nichts abgelegt")
+ok(len(gesendet()) == n_vor_fehlern, "bei Fehlern nichts abgelegt")
 r = post({"von": "j.heintz.90@gmail.com", "an": "a@b.de", "text": "x", "ref": "gibtsnicht@x"})
 ok(r.status_code == 400, "unbekannte Bezugs-Mail → 400")
 

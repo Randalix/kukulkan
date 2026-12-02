@@ -13,7 +13,13 @@ Konten: KONTEN unten, überschreibbar per CASA_KONTEN (JSON-Datei, gleiche Felde
            Gmail legt Gesendetes selbst ab → Kopie in casa-gesendet (nicht von mbsync
            synchronisiert); notmuch fasst sie über die Message-ID mit Gmails Kopie zusammen.
 CASA_MSMTP: msmtp-Befehl (Tests: Fake, nie das echte msmtp).
+
+Eingabe (JSON): von, an, cc, betreff, text, ref (notmuch-ID), art ("neu" | "antwort" | "weiterleiten"),
+  anhaenge [{name, typ, daten (Base64)}], weiter [Index der Original-Anhänge, nur beim Weiterleiten;
+  Zählung wie kukulkan.get_attachments, also wie /api/attachment/?num=].
 """
+import base64
+import binascii
 import email.message
 import email.policy
 import email.utils
@@ -38,6 +44,9 @@ KONTEN: List[Dict[str, str]] = [
 # Unter dem Proxy-Timeout (NPM/nginx 60 s) bleiben, sonst meldet der Browser einen Fehler,
 # obwohl die Mail raus ist (Review 02.12.)
 TIMEOUT = 40
+# Anhänge zusammen (roh). Gmail nimmt 25 MB, Base64 macht ~1,37× daraus; NPM mail. lässt 50 MB durch.
+MAX_ANHANG = 18 * 1024 * 1024
+ARTEN = ("neu", "antwort", "weiterleiten")
 DB_VERSUCHE = 6   # × 0,5 s auf die notmuch-Schreibsperre
 ADRESSE = re.compile(r"^[^@\s<>,;\"]+@[^@\s<>,;\"]+\.[^@\s<>,;\"]+$")
 POLICY = email.policy.default
@@ -103,7 +112,7 @@ def _bezug(ref: str) -> Optional[Dict[str, str]]:
             refs = msg.header("References") or ""
         except LookupError:
             refs = ""
-        return {"id": msg.messageid, "refs": refs}
+        return {"id": msg.messageid, "refs": refs, "pfad": str(msg.path)}
 
 
 def baue(daten: Dict[str, Any]) -> tuple:
@@ -119,14 +128,75 @@ def baue(daten: Dict[str, Any]) -> tuple:
     text = daten.get("text") or ""
     if not text.strip():
         raise SendeFehler("Die Mail ist leer")
+    art = daten.get("art") or ("antwort" if daten.get("ref") else "neu")
+    if art not in ARTEN:
+        raise SendeFehler(f"Unbekannte Art: {art!r}")
     bezug = _bezug(daten.get("ref") or "")
+    if art != "neu" and not bezug:
+        raise SendeFehler("Antworten/Weiterleiten braucht die Bezugs-Mail")
+    if bezug:
+        bezug["art"] = art
+    anh = _anhaenge(daten.get("anhaenge") or [])
+    if daten.get("weiter"):
+        if art != "weiterleiten":
+            raise SendeFehler("Original-Anhänge gibt es nur beim Weiterleiten")
+        anh = _original_anhaenge(bezug["pfad"], daten["weiter"]) + anh
+    if sum(len(a[2]) for a in anh) > MAX_ANHANG:
+        raise SendeFehler(f"Anhänge zu groß (zusammen höchstens {MAX_ANHANG // 1024 // 1024} MB)")
     try:
-        return _bauen(konto, an, cc, betreff, text, bezug)
+        return _bauen(konto, an, cc, betreff, text, bezug, anh)
     except (ValueError, UnicodeError) as e:   # z. B. \x85/\u2028 im Betreff, kaputte Zeichen im Text
         raise SendeFehler(f"Ungültige Zeichen: {e}") from e
 
 
-def _bauen(konto, an, cc, betreff, text, bezug) -> tuple:
+def _dateiname(name: str) -> str:
+    name = (name or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not name or any(ord(z) < 32 for z in name):
+        raise SendeFehler(f"Ungültiger Dateiname: {name!r}")
+    return name[:200]
+
+
+def _anhaenge(liste) -> List[tuple]:
+    """[{name, typ, daten(Base64)}] → [(name, maintype, bytes, subtype)]."""
+    if not isinstance(liste, list):
+        raise SendeFehler("anhaenge muss eine Liste sein")
+    aus = []
+    for a in liste:
+        name = _dateiname(a.get("name", ""))
+        typ = (a.get("typ") or "application/octet-stream").lower()
+        if not re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", typ):
+            typ = "application/octet-stream"
+        try:
+            roh = base64.b64decode(a.get("daten") or "", validate=True)
+        except (binascii.Error, ValueError) as e:
+            raise SendeFehler(f"Anhang {name}: Daten kaputt") from e
+        haupt, unter = typ.split("/", 1)
+        aus.append((name, haupt, roh, unter))
+    return aus
+
+
+def _original_anhaenge(pfad: str, indizes) -> List[tuple]:
+    """Anhänge der Original-Mail, gleiche Auswahl/Reihenfolge wie kukulkan.get_attachments (num=)."""
+    with open(pfad, "rb") as f:
+        orig = email.message_from_binary_file(f, policy=POLICY)
+    teile = []
+    for part in orig.walk():
+        if part.get_content_maintype() == "multipart":
+            continue
+        disp = part.get_content_disposition()
+        if (disp in ("attachment", "inline") or part.get_content_type() == "text/calendar") \
+                and not (disp == "inline" and part.get_content_type() == "text/plain"):
+            teile.append(part)
+    aus = []
+    for i in indizes:
+        if not isinstance(i, int) or not 0 <= i < len(teile):
+            raise SendeFehler(f"Original-Anhang {i!r} gibt es nicht")
+        p = teile[i]
+        aus.append((_dateiname(p.get_filename() or "unnamed attachment"), p.get_content_maintype(), p.get_payload(decode=True) or b"", p.get_content_subtype()))
+    return aus
+
+
+def _bauen(konto, an, cc, betreff, text, bezug, anh=()) -> tuple:
     msg = email.message.EmailMessage(policy=POLICY)
     msg["From"] = email.utils.formataddr((konto["name"], konto["email"]))
     msg["To"] = ", ".join(an)
@@ -135,10 +205,12 @@ def _bauen(konto, an, cc, betreff, text, bezug) -> tuple:
     msg["Subject"] = betreff
     msg["Date"] = email.utils.formatdate(localtime=True)
     msg["Message-ID"] = email.utils.make_msgid(domain=konto["email"].split("@", 1)[1])
-    if bezug:
+    if bezug and bezug["art"] == "antwort":
         msg["In-Reply-To"] = f"<{bezug['id']}>"
         msg["References"] = f"{bezug['refs']} <{bezug['id']}>".strip()
     msg.set_content(text.replace("\r\n", "\n"))
+    for name, haupt, roh, unter in anh:   # Bytes → Base64, Zeichensatz von Text-Anhängen bleibt unverändert
+        msg.add_attachment(roh, maintype=haupt, subtype=unter, filename=name)
     msg.as_bytes(policy=POLICY)   # Kodierfehler hier (→ 400), nicht erst beim Senden
     alle = [email.utils.parseaddr(x)[1] for x in an + cc]
     return msg, konto, alle, bezug
@@ -160,7 +232,7 @@ def _ablegen(msg: email.message.EmailMessage, konto: Dict[str, str], bezug) -> s
             neu.tags.add("sent")
             if bezug:
                 try:
-                    db.find(bezug["id"]).tags.add("replied")
+                    db.find(bezug["id"]).tags.add("passed" if bezug["art"] == "weiterleiten" else "replied")
                 except LookupError:
                     pass
         return str(ziel)
