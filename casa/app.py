@@ -245,6 +245,8 @@ def create_app():
             pass
         return ""
 
+    stil.vorwaermen()   # Stimmproben laden, bevor Joe das erste Mal schreibt
+
     @app.route("/casa/api/entwurf/pruefen", methods=["POST"])
     def entwurf_pruefen():
         """Vorschlag des Assistenten mit slop-lint prüfen, ab borderline einmal nachbessern (lokales Modell)."""
@@ -255,9 +257,11 @@ def create_app():
             abort(400)
         vor, nach = (str(daten.get(k) or "")[:entwuerfe.MAX_TEXT] for k in ("vor", "nach"))
 
-        def nachbessern(text, funde):
+        def nachbessern(text, funde):   # kurzer Timeout: Joe wartet im Chat; ohne Antwort bleibt der Vorschlag
             return ki.antwort([{"role": "system", "content": stil.nachbessern_anweisung(modus)},
-                               {"role": "user", "content": f"<<<TEXT\n{text}\nTEXT>>>\n\nHinweise:\n{funde}"}])
+                               {"role": "user", "content": f"<<<TEXT\n{stil.entschaerfen(text)}\nTEXT>>>\n\n"
+                                                           f"Hinweise:\n{stil.entschaerfen(funde)}"}],
+                              timeout=stil.NACHBESSERN_TIMEOUT)
         return jsonify(stil.pruefen(neu, vor, nach, modus, eingang_text(d.get("thread")), nachbessern))
 
     @app.errorhandler(senden.SendeFehler)

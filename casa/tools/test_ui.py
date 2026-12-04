@@ -1060,10 +1060,13 @@ try:
         time.sleep(1.4)
         e = [x for x in entw() if x['art'] == 'antwort']
         ok(len(e) == 1 and e[0]['thread'] == tid and e[0]['text'].startswith('Geschrieben vom Fake'), 'Formular-Entwurf gespeichert')
+        ok(p.evaluate('entwurfFuerKi().thread') == tid, 'Antwort-Formular: Thread als Bezug für die Stilprüfung')
         # neue Mail: speichern, über die Liste „Entwürfe“ wieder öffnen, verwerfen + rückgängig
         p.click('#neu-kopf'); p.wait_for_selector('#schreiben')
         p.fill('#schreiben input[name="to"]', 'bertha@beispiel.example'); p.fill('#schreiben input[name="subject"]', 'Entwurf-Test')
         p.fill('#schreiben textarea', 'Neue Mail im Entwurf'); time.sleep(1.4)
+        p.click('#schreiben textarea')
+        ok(p.evaluate('entwurfFuerKi().thread') is None, 'neue Mail: kein Bezugs-Thread für die Stilprüfung')
         p.reload(); p.wait_for_selector('.thr'); p.wait_for_selector('#entwurf-ordner')
         ok(p.locator('#entwurf-ordner .neu-n').inner_text() == '2', 'Ordner zählt 2 Entwürfe (Formular-Antwort + neu)')
         p.click('#entwurf-ordner'); p.wait_for_selector('.entwurfliste')

@@ -1224,7 +1224,7 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu', schlu
       el('label', {}, 'An', kontaktFeld('to', v.an)),
       el('label', {}, 'Cc', kontaktFeld('cc', v.cc)),
       el('label', {}, 'Betreff', el('input', { name: 'subject', type: 'text', value: v.betreff })),
-      (() => { const t = el('textarea', { name: 'body' }); t.value = v.text; t._zitat = zitat; return t; })(),
+      (() => { const t = el('textarea', { name: 'body' }); t.value = v.text; t._zitat = zitat; t._antwort = !!basis && !fwd; return t; })(),
       liste, waehler),
     el('div', { class: 'umschalter' },
       el('button', { class: 'knopf primaer', type: 'submit', disabled: aus, title: aus ? 'Senden ist aus' : 'Strg+Enter' }, 'Senden'),
@@ -1570,7 +1570,8 @@ function entwurfFuerKi() {
     an: t.id === 'antwort-text' ? $('#antwort-an').textContent.replace(/^An /, '') : f?.to?.value || '',
     betreff: t.id === 'antwort-text' ? (letzteMail()?.subject || '') : f?.subject?.value || '' };
   if (b.modus === 'lesen') { daten.vor = v; daten.auswahl = daten.nach = ''; }
-  return { feld: t, ...b, alt: v.slice(b.start, b.ende), vorher: v.slice(0, b.start), thread: zustand.thread, daten };
+  // thread: nur bei einer Antwort (Bezug für den Längenvergleich von slop-lint, Prüfung der Blase), nie bei neuer Mail
+  return { feld: t, ...b, alt: v.slice(b.start, b.ende), vorher: v.slice(0, b.start), thread: t.id === 'antwort-text' || t._antwort ? zustand.thread : null, daten };
 }
 const kurz = (s, n) => { s = s.replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 function entwurfPill() {
@@ -1653,6 +1654,7 @@ function entwurfAnwenden(ziel, text, blase, pruefung = null) {
     setze(stand.text, ziel.alt); zurueck.remove(); hinweis.textContent = '↶ Zurückgenommen'; karten.querySelector('.stil button')?.remove();
   } }, 'Zurücknehmen');
   const hinweis = el('span', {}, ziel.modus === 'leer' ? `✎ In den Entwurf geschrieben (${text.length} Zeichen)` : `✎ Markierung ersetzt (${ziel.alt.length} → ${text.length} Zeichen)`);
+  stand.zeige = () => { hinweis.textContent = ziel.modus === 'leer' ? `✎ In den Entwurf geschrieben (${stand.text.length} Zeichen)` : `✎ Markierung ersetzt (${ziel.alt.length} → ${stand.text.length} Zeichen)`; };
   const karten = el('div', { class: 'karten' }, el('div', { class: 'karte ok' }, hinweis, zurueck));
   if (pruefung) karten.append(stilKarte(pruefung, ziel, stand, setze));
   blase.append(karten);
@@ -1669,7 +1671,7 @@ function stilKarte(p, ziel, stand, setze) {
     const tausch = el('button', { type: 'button', onclick: () => {
       const t = ziel.feld, jetzt = stand.text, andere = jetzt === text ? p.original : text;
       if (!t.isConnected || t.value.slice(ziel.start, ziel.start + jetzt.length) !== jetzt) { toast('Der Entwurf wurde inzwischen geändert'); return; }
-      setze(jetzt, andere); stand.text = andere; tausch.textContent = andere === text ? 'Original' : 'Nachgebessert';
+      setze(jetzt, andere); stand.text = andere; tausch.textContent = andere === text ? 'Original' : 'Nachgebessert'; stand.zeige?.();
     } }, 'Original');
     karte.append(tausch);
   }

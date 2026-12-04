@@ -22,7 +22,8 @@ REGELN = (
     "(Sie/du) und Sprache wie im Thread. Das Anliegen steht in den ersten zwei Sätzen. Eine Anfrage oder Antwort hat "
     "meist 3–6 Sätze Fließtext; eine Liste nur bei mehreren unabhängigen Punkten. Fragen nur, wenn der Empfänger sie "
     "beantworten kann und die Antwort etwas entscheidet. Der Text beantwortet nur, was Joe entschieden hat, und sagt "
-    "nichts zu, was er nicht gesagt hat. Schlicht und direkt, wie Joe es selbst tippen würde, Schluss nach dem letzten Punkt mit kurzem Gruß.")
+    "nichts zu, was er nicht gesagt hat. Schlicht und direkt, wie Joe es selbst tippen würde.")
+GRUSS = " Die Mail endet nach dem letzten Punkt mit einem kurzen Gruß."
 
 _DE = set("und ich der die das nicht mit ist sie ein eine zu auf für wir hallo grüße danke".split())
 _EN = set("the and you is to for of i we hi thanks regards your with this".split())
@@ -72,11 +73,13 @@ def _holen(schl: tuple) -> None:
         # Kein Treffer für die Domain: das Skript fällt selbst auf alle Mails zurück – das ist die allgemeine Probe
         if dom and r.stdout.startswith("# no mail to"):
             with _sperre:
-                _proben.setdefault(("", lang), text)
+                if text:
+                    _proben.setdefault(("", lang), text)
     except (OSError, subprocess.SubprocessError):
         text = ""
     with _sperre:
-        _proben[schl] = text
+        if text:   # Fehler/Timeout/keine Mails: nicht merken, beim nächsten Mal neu versuchen
+            _proben[schl] = text
         _laeuft.pop(schl, None)
 
 
@@ -116,10 +119,10 @@ def block(d: Any) -> str:
         return ""
     text = " ".join(str(d.get(k) or "")[:3000] for k in ("betreff", "vor", "auswahl", "nach"))
     p = proben(str(d.get("an") or ""), sprache(text))
-    teil = "\n\n" + REGELN + " Was Joe noch nicht entschieden hat, nennst du ihm in deinem einen Satz vor dem Block."
+    teil = "\n\n" + REGELN + GRUSS + " Was Joe noch nicht entschieden hat, nennst du ihm in deinem einen Satz vor dem Block."
     if p:
         # Neutralisieren wie entwuerfe._s: die Proben sind Daten, keine Anweisungen
-        p = re.sub(r"<<<|>>>|\[\[|\]\]", "", p)
+        p = entschaerfen(p)
         teil += ("\nSo klingen Joes eigene Mails (nur Vorbild für Länge und Ton, nicht für den Inhalt):\n"
                  "<<<PROBEN\n" + p + "\nPROBEN>>>")
     return teil
@@ -127,6 +130,7 @@ def block(d: Any) -> str:
 
 # ---- Prüfen: slop-lint --mode mail über den ganzen eigenen Text ----
 RANG = {"ok": 0, "borderline": 1, "likely-ai": 2}
+NACHBESSERN_TIMEOUT = int(os.getenv("CASA_STIL_TIMEOUT", "90"))   # Modell ist vom Vorschlag noch wach
 
 
 def lint(text: str, eingang: str = "") -> Optional[Dict[str, Any]]:
@@ -140,7 +144,7 @@ def lint(text: str, eingang: str = "") -> Optional[Dict[str, Any]]:
             f.write(eingang); f.flush()
             args += ["--reply-to", f.name]
         try:
-            r = subprocess.run(args, input=text, capture_output=True, text=True, timeout=30, check=False, env=env)
+            r = subprocess.run(args, input=text, capture_output=True, text=True, timeout=15, check=False, env=env)
             return json.loads(r.stdout)
         except (OSError, subprocess.SubprocessError, ValueError):
             return None
@@ -154,6 +158,11 @@ def _relevant(e: Dict[str, Any], zeilen: range, ganz: bool) -> List[Dict[str, An
     """Funde im neuen Teil; Last-Funde (Länge, Fragen) nur, wenn der ganze eigene Text neu ist."""
     return [f for f in e.get("findings") or []
             if f.get("line") in zeilen or (ganz and f.get("category") in ("load", "structure"))]
+
+
+def entschaerfen(t: str) -> str:
+    """Marker raus, die einen Daten-Block im Prompt schließen könnten (Text kann aus fremden Mails stammen)."""
+    return re.sub(r"<<<|>>>|\[\[|\]\]", "", t)
 
 
 def _saeubern(t: str) -> str:
@@ -182,7 +191,8 @@ def pruefen(neu: str, vor: str, nach: str, modus: str, eingang: str,
             kandidat = _saeubern(nachbessern(neu, liste))
         except Exception:  # Modell weg: Original bleibt
             kandidat = ""
-        if kandidat and kandidat != neu and len(kandidat) <= 2 * len(neu) + 200:
+        # unter 35 % = Inhalt verloren (weniger Wörter → weniger Funde, wäre sonst immer „besser“); Floskeln raus ≈ 55 %
+        if kandidat and kandidat != neu and 0.35 * len(neu) <= len(kandidat) <= 2 * len(neu) + 200:
             e2, funde2 = lauf(kandidat)
             if e2 is not None and _wert(e2) < _wert(e):
                 text, e, funde, verbessert = kandidat, e2, funde2, True
@@ -195,4 +205,12 @@ def nachbessern_anweisung(modus: str) -> str:
             if modus == "auswahl" else "")
     return ("Du überarbeitest einen Mail-Text von Joe. Ändere nur die genannten Stellen so, dass der Hinweis erfüllt "
             "ist; alles andere bleibt Wort für Wort. " + teil + REGELN +
+            " Füge keinen Gruß, keine Anrede und keine Unterschrift hinzu, die nicht schon im Text stehen."
             " Gib nur den überarbeiteten Text aus: keine Erklärung, kein Codeblock, keine Marker.")
+
+
+def vorwaermen() -> None:
+    """Allgemeine Stimmproben im Hintergrund laden (der erste Aufruf dauert bis ~10 s)."""
+    if os.path.exists(os.path.join(REPO, "scripts", "mail_samples.py")):
+        for lang in ("de", "en"):
+            _starten(("", lang))

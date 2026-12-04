@@ -23,7 +23,7 @@ class KiFehler(Exception):
 
 
 def _anfrage(nachrichten: List[Dict[str, str]], *, max_tokens: int, json_modus: bool,
-             stream: bool, werkzeuge: Any = None) -> Any:
+             stream: bool, werkzeuge: Any = None, timeout: int = 0) -> Any:
     body: Dict[str, Any] = {
         "model": MODELL, "messages": nachrichten, "max_tokens": max_tokens,
         "temperature": 0.2 if not json_modus else 0,
@@ -36,7 +36,7 @@ def _anfrage(nachrichten: List[Dict[str, str]], *, max_tokens: int, json_modus: 
     req = urllib.request.Request(URL + "/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
-        return urllib.request.urlopen(req, timeout=TIMEOUT)
+        return urllib.request.urlopen(req, timeout=timeout or TIMEOUT)
     except Exception as e:  # Netz, Proxy, Modell nicht da
         raise KiFehler(f"Lokales Modell nicht erreichbar: {e}") from e
 
@@ -64,10 +64,10 @@ def mit_werkzeugen(nachrichten: List[Dict[str, Any]], werkzeuge: Any, max_tokens
         raise KiFehler(f"Antwort des Modells unlesbar: {e}") from e
 
 
-def antwort(nachrichten: List[Dict[str, str]], max_tokens: int = 1500) -> str:
-    """Eine Antwort ohne Strom, nur Text."""
+def antwort(nachrichten: List[Dict[str, str]], max_tokens: int = 1500, timeout: int = 0) -> str:
+    """Eine Antwort ohne Strom, nur Text (timeout 0 = TIMEOUT)."""
     try:
-        with _anfrage(nachrichten, max_tokens=max_tokens, json_modus=False, stream=False) as r:
+        with _anfrage(nachrichten, max_tokens=max_tokens, json_modus=False, stream=False, timeout=timeout) as r:
             return json.load(r)["choices"][0]["message"].get("content") or ""
     except (ValueError, KeyError, IndexError, OSError) as e:
         raise KiFehler(f"Antwort des Modells unlesbar: {e}") from e
