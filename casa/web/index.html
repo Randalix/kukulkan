@@ -262,6 +262,8 @@
   .blase.md { white-space: normal; }
   .ki-kontext { flex-wrap: wrap; }
   .auswahl-marke { position: absolute; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; border-style: solid; border-color: transparent; background: transparent; margin: 0; z-index: 1; }
+  .stil-warte { margin-top: 8px; font-size: 12px; color: var(--leise); }
+  #ki-verlauf .karte.stil { border-style: dashed; }
   .auswahl-marke mark { color: transparent; background: color-mix(in srgb, var(--akzent) 28%, transparent); border-radius: 2px; }
   .entwurf-pill.leise { color: var(--leise); font-style: italic; }
   .entwurfliste { list-style: none; margin: 0; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
@@ -1622,8 +1624,19 @@ function assistentDazu() { if (breit.matches && document.body.classList.contains
 const ENTWURF_BLOCK = /```entwurf[^\n]*\n([\s\S]*?)(?:\n?```|$)/;
 const ohneEntwurf = t => { const i = t.search(/```entwurf/); return i < 0 ? t : t.slice(0, i).trimEnd(); };
 function entwurfBlock(t) { const m = t.match(ENTWURF_BLOCK); return m ? m[1].replace(/\s+$/, '') : null; }
+// Vor dem Einsetzen: slop-lint über den ganzen eigenen Text, ab borderline bessert das lokale Modell einmal nach
+async function entwurfGeprueft(ziel, text, blase) {
+  if (text == null || !ziel || ziel.modus === 'lesen' || !text.trim()) return entwurfAnwenden(ziel, text, blase);
+  const warte = el('div', { class: 'stil-warte' }, '… prüfe den Stil (slop-lint)');   // keine .karte: Tests/Zähler warten auf das Ergebnis
+  blase.append(warte);
+  let p;
+  try { p = await post('/casa/api/entwurf/pruefen', { text, daten: ziel.daten, thread: ziel.thread }); }
+  catch (e) { p = { geprueft: false, fehler: e.message }; }
+  warte.remove();
+  entwurfAnwenden(ziel, typeof p.text === 'string' ? p.text : text, blase, { ...p, original: text });
+}
 // Ersatz nur in den gemerkten Bereich; nur wenn dieser Bereich (und alles davor) noch so ist wie beim Fragen
-function entwurfAnwenden(ziel, text, blase) {
+function entwurfAnwenden(ziel, text, blase, pruefung = null) {
   if (text == null) return;
   const karte = (inhalt, ...knoepfe) => blase.append(el('div', { class: 'karten' }, el('div', { class: 'karte' + (knoepfe.length ? ' ok' : ' fehler') }, el('span', {}, inhalt), ...knoepfe)));
   if (!ziel) return karte('Kein Entwurf offen – nichts übernommen.');
@@ -1634,12 +1647,33 @@ function entwurfAnwenden(ziel, text, blase) {
   const setze = (alt, neu) => { t.value = t.value.slice(0, ziel.start) + neu + t.value.slice(ziel.start + alt.length); t.dispatchEvent(new Event('input', { bubbles: true }));
     if (t.id === 'antwort-text') { $('#antwort').classList.add('offen'); antwortHoehe(); } t.setSelectionRange(ziel.start, ziel.start + neu.length); t._sel = [ziel.start, ziel.start + neu.length]; zeigeMarke(t); kiKontextBald(); };
   setze(ziel.alt, text);
+  const stand = { text };   // was gerade drinsteht (Original/Nachgebessert tauschbar)
   const zurueck = el('button', { type: 'button', onclick: () => {
-    if (!t.isConnected || t.value.slice(ziel.start, ziel.start + text.length) !== text) { toast('Der Entwurf wurde inzwischen geändert'); return; }
-    setze(text, ziel.alt); zurueck.remove(); hinweis.textContent = '↶ Zurückgenommen';
+    if (!t.isConnected || t.value.slice(ziel.start, ziel.start + stand.text.length) !== stand.text) { toast('Der Entwurf wurde inzwischen geändert'); return; }
+    setze(stand.text, ziel.alt); zurueck.remove(); hinweis.textContent = '↶ Zurückgenommen'; karten.querySelector('.stil button')?.remove();
   } }, 'Zurücknehmen');
   const hinweis = el('span', {}, ziel.modus === 'leer' ? `✎ In den Entwurf geschrieben (${text.length} Zeichen)` : `✎ Markierung ersetzt (${ziel.alt.length} → ${text.length} Zeichen)`);
-  blase.append(el('div', { class: 'karten' }, el('div', { class: 'karte ok' }, hinweis, zurueck)));
+  const karten = el('div', { class: 'karten' }, el('div', { class: 'karte ok' }, hinweis, zurueck));
+  if (pruefung) karten.append(stilKarte(pruefung, ziel, stand, setze));
+  blase.append(karten);
+}
+// Ergebnis der Stilprüfung: nachgebessert? was ist übrig? „Original“ setzt den unveränderten Vorschlag ein
+function stilKarte(p, ziel, stand, setze) {
+  const text = stand.text;
+  if (!p.geprueft) return el('div', { class: 'karte stil' }, el('span', {}, 'Ohne Stilprüfung eingesetzt' + (p.fehler ? ` (${p.fehler})` : ' (slop-lint nicht erreichbar)')));
+  const urteil = { ok: 'unauffällig', borderline: 'grenzwertig', 'likely-ai': 'klingt nach KI' }[p.verdict] || p.verdict;
+  const kopf = (p.verbessert ? 'slop-lint: nachgebessert, jetzt ' : 'slop-lint: ') + urteil;
+  const karte = el('div', { class: 'karte stil' }, el('span', {}, kopf));
+  if (p.befunde?.length) karte.append(el('em', {}, p.befunde.map(b => '• ' + b.text + (b.stelle ? ` – „${b.stelle}“` : '')).join('\n')));
+  if (p.verbessert && p.original !== text) {
+    const tausch = el('button', { type: 'button', onclick: () => {
+      const t = ziel.feld, jetzt = stand.text, andere = jetzt === text ? p.original : text;
+      if (!t.isConnected || t.value.slice(ziel.start, ziel.start + jetzt.length) !== jetzt) { toast('Der Entwurf wurde inzwischen geändert'); return; }
+      setze(jetzt, andere); stand.text = andere; tausch.textContent = andere === text ? 'Original' : 'Nachgebessert';
+    } }, 'Original');
+    karte.append(tausch);
+  }
+  return karte;
 }
 
 function leer() {
@@ -1936,7 +1970,7 @@ async function codemanFrage(c, text, ew = null) {
       await new Promise(ok => setTimeout(ok, 2500));
       if (Date.now() - t0 > 30 * 60e3) { b.firstChild.textContent = 'Noch keine Antwort nach 30 min – in Codeman nachsehen.'; break; }
       const st = await api(`/casa/api/codeman/status?sitzung=${encodeURIComponent(r.sitzung)}&gesendet=${r.gesendet}`);
-      if (st.stand === 'fertig') { mdText(b, ohneEntwurf(st.antwort) || '✎'); entwurfAnwenden(ew, entwurfBlock(st.antwort), b); break; }
+      if (st.stand === 'fertig') { mdText(b, ohneEntwurf(st.antwort) || '✎'); await entwurfGeprueft(ew, entwurfBlock(st.antwort), b); break; }
       if (st.stand === 'weg') { b.firstChild.textContent = 'Der Agent wurde beendet.'; break; }
     }
   } catch (e) { b.firstChild.textContent = 'Fehler: ' + e.message; }
@@ -1963,7 +1997,7 @@ async function kiFrage(text) {
     for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); mdText(b, ohneEntwurf(window.casaAktionen.ohneBlock(antwort)) || '…'); b.parentElement.parentElement.scrollTop = 1e9; }
     if (!antwort) b.textContent = '(keine Antwort)';
     else if (!ohneEntwurf(window.casaAktionen.ohneBlock(antwort))) mdText(b, entwurfBlock(antwort) != null ? '✎' : 'Vorschläge:');
-    entwurfAnwenden(ew, entwurfBlock(antwort), b);
+    await entwurfGeprueft(ew, entwurfBlock(antwort), b);
     verlauf.push({ role: 'assistant', content: antwort });
     // Vorschläge (Aufgabe, Termin, Notiz) nur per Klick: Mails stammen von Fremden, kein „Direkt eintragen“
     await window.casaAktionen.zeigen(b, window.casaAktionen.aus(antwort)); b.parentElement.parentElement.scrollTop = 1e9;

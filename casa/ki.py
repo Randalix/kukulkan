@@ -64,6 +64,15 @@ def mit_werkzeugen(nachrichten: List[Dict[str, Any]], werkzeuge: Any, max_tokens
         raise KiFehler(f"Antwort des Modells unlesbar: {e}") from e
 
 
+def antwort(nachrichten: List[Dict[str, str]], max_tokens: int = 1500) -> str:
+    """Eine Antwort ohne Strom, nur Text."""
+    try:
+        with _anfrage(nachrichten, max_tokens=max_tokens, json_modus=False, stream=False) as r:
+            return json.load(r)["choices"][0]["message"].get("content") or ""
+    except (ValueError, KeyError, IndexError, OSError) as e:
+        raise KiFehler(f"Antwort des Modells unlesbar: {e}") from e
+
+
 def chat_stream(nachrichten: List[Dict[str, str]], max_tokens: int = 1500) -> Iterator[str]:
     with _anfrage(nachrichten, max_tokens=max_tokens, json_modus=False, stream=True) as r:
         for zeile in r:

@@ -28,6 +28,9 @@ conf = tmp / 'notmuch-config'
 conf.write_text(f'[database]\npath={mails}\n[search]\nexclude_tags=deleted;spam\n[new]\ntags=unread;inbox\n')
 
 # Fake-Modell (OpenAI-kompatibel): deterministisch, ohne Hufflepuff
+STIL_SLOP = ('ich wäre Ihnen dankbar, wenn Sie mir ein Angebot schicken könnten. Dazu noch ein paar Fragen und Hinweise: '
+             'Wir haben das bewusst so berücksichtigt.')
+STIL_GUT = 'können Sie mir bis Freitag ein Angebot schicken? Abholen würde ich nächste Woche.'
 class FakeLLM(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
@@ -44,6 +47,8 @@ class FakeLLM(BaseHTTPRequestHandler):
             user = [m['content'] for m in d['messages'] if m['role'] == 'user'][-1]
             if '<<<ENTWURF' in sys_ and 'ENTWURF-TEST' in user:   # Assistent im Entwurf: liefert immer einen Block
                 neu = 'KURZ' if '[[MARKIERUNG]]' in sys_ else 'Geschrieben vom Fake'
+                if 'STIL-TEST' in user:   # Floskeln → slop-lint findet sie, das Nachbessern (unten) liefert STIL_GUT
+                    neu = STIL_SLOP
                 msg = {'role': 'assistant', 'content': f'Erledigt.\n\n```entwurf\n{neu}\n```'}
             elif 'Glühbirne' in user and letzte['role'] == 'user':
                 msg = {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'c1', 'type': 'function', 'function': {
@@ -53,6 +58,9 @@ class FakeLLM(BaseHTTPRequestHandler):
             else:
                 msg = {'role': 'assistant', 'content': f'Fake-Antwort (Kontext: {"ja" if "<<<MAIL" in sys_ else "nein"})'}
             b = json.dumps({'choices': [{'message': msg}]}).encode()
+            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b); return
+        if 'überarbeitest einen Mail-Text' in sys_:   # Nachbessern nach slop-lint (casa/stil.py)
+            b = json.dumps({'choices': [{'message': {'content': STIL_GUT}}]}).encode()
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b); return
         if 'aktuelle Themen' in sys_:
             out = {'themen': [{'name': 'Notmuch-Liste', 'query': 'subject:notmuch'}, {'name': 'Verboten', 'query': 'tag:inbox'},
@@ -971,7 +979,7 @@ try:
         p.type('#ki-text', 'ENTWURF-TEST kürzer'); p.press('#ki-text', 'Enter')
         p.wait_for_function(f"document.querySelectorAll('#ki-verlauf .karte').length > {n0}", timeout=15000)
         ok(p.locator('#antwort-text').input_value() == 'Hallo Anna,\nKURZ\nGruß Joe', f'nur die Markierung ersetzt ({p.locator("#antwort-text").input_value()!r})')
-        ok('Markierung ersetzt' in p.locator('#ki-verlauf .karte').last.inner_text() and '```' not in p.locator('#ki-verlauf .blase.ki').last.inner_text(), 'Karte „Markierung ersetzt“, Block nicht im Chat')
+        ok('Markierung ersetzt' in p.locator('#ki-verlauf .karte.ok').last.inner_text() and '```' not in p.locator('#ki-verlauf .blase.ki').last.inner_text(), 'Karte „Markierung ersetzt“, Block nicht im Chat')
         ok(p.evaluate("entwurfBereich($('#antwort-text'))") == {'modus': 'auswahl', 'start': 12, 'ende': 16} and p.locator('#antwort .auswahl-marke mark').inner_text() == 'KURZ',
            'neuer Text bleibt markiert und sichtbar (Folgewunsch im Chat möglich)')
         if bilder: p.screenshot(path=str(bilder / 'breit-entwurf-ersetzt.png'))
@@ -979,6 +987,24 @@ try:
         ok([x for x in entw() if x['schluessel'] == 'blase:' + tid][0]['text'] == 'Hallo Anna,\nKURZ\nGruß Joe', 'Änderung des Assistenten gespeichert')
         p.locator('#ki-verlauf .karte button', has_text='Zurücknehmen').last.click()
         ok(p.locator('#antwort-text').input_value() == 'Hallo Anna,\ndas ist viel zu lang\nGruß Joe', 'Zurücknehmen stellt den Text wieder her')
+        ok('slop-lint: unauffällig' in p.locator('#ki-verlauf .karte.stil').last.inner_text(), 'Stilprüfung: kurzer Ersatz unauffällig')
+        # Stilprüfung: Floskeln im Vorschlag → slop-lint findet sie, Modell bessert nach; „Original“ tauscht, Zurücknehmen stellt her
+        p.click('#antwort-text'); p.evaluate("(() => { const t = $('#antwort-text'), i = t.value.indexOf('das ist'); t.setSelectionRange(i, i + 20); t.dispatchEvent(new Event('select')); })()"); time.sleep(0.2)
+        n0 = p.locator('#ki-verlauf .karte.stil').count()
+        p.fill('#ki-text', 'ENTWURF-TEST STIL-TEST schreib das aus'); p.press('#ki-text', 'Enter')
+        p.wait_for_function(f"document.querySelectorAll('#ki-verlauf .karte.stil').length > {n0}", timeout=30000)
+        stil_karte = p.locator('#ki-verlauf .karte.stil').last
+        ok(p.locator('#antwort-text').input_value() == f'Hallo Anna,\n{STIL_GUT}\nGruß Joe', f'Floskeln nachgebessert ({p.locator("#antwort-text").input_value()!r})')
+        ok('nachgebessert' in stil_karte.inner_text() and p.locator('.stil-warte').count() == 0, f'Karte „nachgebessert“ ({stil_karte.inner_text()!r})')
+        if bilder: p.screenshot(path=str(bilder / 'breit-entwurf-stil-nachgebessert.png'))
+        stil_karte.locator('button', has_text='Original').click()
+        ok(p.locator('#antwort-text').input_value() == f'Hallo Anna,\n{STIL_SLOP}\nGruß Joe', '„Original“ setzt den unveränderten Vorschlag ein')
+        stil_karte.locator('button', has_text='Nachgebessert').click()
+        ok(p.locator('#antwort-text').input_value() == f'Hallo Anna,\n{STIL_GUT}\nGruß Joe', '„Nachgebessert“ tauscht zurück')
+        stil_karte.locator('button', has_text='Original').click()
+        p.locator('#ki-verlauf .karte button', has_text='Zurücknehmen').last.click()
+        ok(p.locator('#antwort-text').input_value() == 'Hallo Anna,\ndas ist viel zu lang\nGruß Joe' and stil_karte.locator('button').count() == 0,
+           'Zurücknehmen nach dem Tausch stellt den Text her, Tausch-Knopf weg')
         # ohne Markierung: Modell liefert trotzdem einen Block → nichts geändert
         p.click('#antwort-text'); p.evaluate("(() => { const t = $('#antwort-text'); t.setSelectionRange(5, 5); t.dispatchEvent(new Event('select')); })()"); time.sleep(0.2)
         ok('markiere' in p.locator('#ki-kontext .entwurf-pill').inner_text(), 'ohne Markierung: Hinweis „markiere …“')
