@@ -982,12 +982,31 @@ try:
         p.evaluate("(() => { const t = $('#antwort-text'); t.focus(); t.setSelectionRange(0, 5); t.dispatchEvent(new Event('select')); })()")
         z = p.evaluate("(() => { const z = entwurfFuerKi(); $('#antwort-text').value = 'X' + $('#antwort-text').value; const b = el('div'); entwurfAnwenden(z, 'NEU', b); return b.textContent; })()")
         ok('inzwischen geändert' in z and p.locator('#antwort-text').input_value().startswith('XHallo'), 'Entwurf zwischendurch geändert: nichts übernommen')
+        # Markierung über 8000 Zeichen: nicht änderbar (sonst ginge der Rest verloren)
+        p.evaluate("(() => { const t = $('#antwort-text'); t.value = 'a'.repeat(9000); t.focus(); t.setSelectionRange(0, 9000); t.dispatchEvent(new Event('select')); })()"); time.sleep(0.2)
+        ok('zu lang' in p.locator('#ki-kontext .entwurf-pill').inner_text() and p.evaluate("entwurfFuerKi().modus") == 'lesen', 'Markierung über 8000 Zeichen: nur lesen')
+        p.evaluate("(() => { const t = $('#antwort-text'); t.value = 'XHallo'; t.dispatchEvent(new Event('input', { bubbles: true })); })()")
+        # Blase ganz geleert: Entwurf weg
+        p.evaluate("(() => { const t = $('#antwort-text'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); })()"); time.sleep(0.4)
+        ok(not [x for x in entw() if x['schluessel'] == 'blase:' + tid] and p.locator('#entwurf-ordner').count() == 0, 'Blase geleert: gespeicherter Entwurf weg')
+        # In der Liste gelöscht → Blase bleibt beim Öffnen leer
+        p.fill('#antwort-text', 'Wird gelöscht'); time.sleep(1.4)
+        p.evaluate("zeigeEntwuerfe()"); p.locator('.entwurf-zeile button[aria-label="Entwurf löschen"]').first.click(); time.sleep(0.3)
+        p.evaluate(f"oeffne('{tid}')"); p.wait_for_selector('#antwort:not([hidden])'); time.sleep(0.2)
+        ok(p.locator('#antwort-text').input_value() == '' and not entw(), 'in der Liste gelöscht: Blase leer, Server leer')
+        # anderes Gerät hat gesendet (Server-Entwurf weg) → Blase folgt beim Neuladen der Entwürfe
+        p.fill('#antwort-text', 'Auf Gerät A'); time.sleep(1.4)
+        urlopen(Request(basis + 'casa/api/entwurf/loeschen', json.dumps({'schluessel': 'blase:' + tid}).encode(), {'Content-Type': 'application/json', 'X-Casa': '1'}))
+        p.evaluate("document.activeElement.blur()"); p.evaluate("ladeEntwuerfe()"); time.sleep(0.4)
+        ok(p.locator('#antwort-text').input_value() == '', 'anderes Gerät hat gesendet: alter Text verschwindet')
         # leerer Entwurf: darf geschrieben werden
+        p.click('#antwort-text'); p.fill('#antwort-text', 'Zum Verwerfen'); time.sleep(1.4)
         p.click('#antwort-weg'); time.sleep(0.3)
         ok(not [x for x in entw() if x['schluessel'] == 'blase:' + tid], 'Verwerfen löscht den gespeicherten Entwurf')
         p.click('#antwort-text'); time.sleep(0.1)
         ok('leer' in p.locator('#ki-kontext .entwurf-pill').inner_text(), 'leerer Entwurf: Pill „Entwurf leer“')
         n0 = p.locator('#ki-verlauf .karte').count()
+        p.evaluate('kiOeffnen()'); p.wait_for_selector('#ki-text', state='visible')
         p.fill('#ki-text', 'ENTWURF-TEST schreib eine Antwort'); p.press('#ki-text', 'Enter')
         p.wait_for_function(f"document.querySelectorAll('#ki-verlauf .karte').length > {n0}", timeout=15000)
         ok(p.locator('#antwort-text').input_value() == 'Geschrieben vom Fake', 'leerer Entwurf wird befüllt')
@@ -1024,6 +1043,14 @@ try:
         # Senden löscht den Entwurf
         p.click('#schreiben button[type="submit"]'); p.wait_for_function("!document.querySelector('#schreiben')", timeout=15000); time.sleep(0.5)
         ok(not [x for x in entw() if x['art'] == 'neu'], 'nach dem Senden ist der Entwurf weg')
+        # Formular-Antwort ohne eigenen Text wird kein Entwurf
+        n_vor = len(entw())
+        p.evaluate(f"oeffne('{tid}')"); p.wait_for_selector('#antwort:not([hidden])'); p.evaluate("schreiben(letzteMail(), null, 'weiterleiten')"); p.wait_for_selector('#schreiben')
+        p.fill('#schreiben input[name="to"]', 'x@y.example'); time.sleep(1.4)
+        e = [x for x in entw() if x['art'] == 'weiterleiten']
+        ok(len(e) == 1 and 'weiter' in e[0], 'Weiterleiten: Entwurf mit Anhang-Auswahl gespeichert')
+        p.fill('#schreiben input[name="to"]', ''); time.sleep(0.4)
+        ok(len(entw()) == n_vor, 'Formular zurück im Ausgangszustand: kein Entwurf')
         p.evaluate("setModus('uebersicht')")
         p.click('#entwurf-ordner'); p.wait_for_selector('.entwurfliste')
         p.locator('.entwurf-zeile button[aria-label="Entwurf löschen"]').first.click(); time.sleep(0.4)

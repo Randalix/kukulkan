@@ -1188,7 +1188,7 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu', schlu
   const zitat = !basis ? '' : fwd ? weiterKopf(basis) : '\n\n' + (name(basis.from) || basis.from) + ' schrieb:\n' + (basis.body['text/plain'] || '').split('\n').map(z => '> ' + z).join('\n');
   const orig = fwd ? (basis.attachments || []) : [];
   const alt = !vorlage && gespeichert.get(sk);
-  const v = vorlage || (alt ? { von: alt.von, an: alt.an, cc: alt.cc, betreff: alt.betreff, text: alt.text, dateien: [], weiter: orig.map((_, i) => i) } : null) || { von: absenderFuer(basis), an: basis && !fwd ? antwortAn(basis) : '', cc: '', betreff: re, text: zitat, dateien: [], weiter: orig.map((_, i) => i) };
+  const v = vorlage || (alt ? { von: alt.von, an: alt.an, cc: alt.cc, betreff: alt.betreff, text: alt.text, dateien: [], weiter: alt.weiter ? alt.weiter.split(',').map(Number) : alt.weiter === '' && orig.length ? [] : orig.map((_, i) => i) } : null) || { von: absenderFuer(basis), an: basis && !fwd ? antwortAn(basis) : '', cc: '', betreff: re, text: zitat, dateien: [], weiter: orig.map((_, i) => i) };
   const dateien = [...(v.dateien || [])];
   $('#mail-titel').textContent = basis ? re : 'Neue Mail';
   $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
@@ -1234,7 +1234,12 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu', schlu
   form.addEventListener('drop', e => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); form.classList.remove('ziehen'); if (form.dataset.sendet == null) dazu([...e.dataTransfer.files]); });
   const f = form.elements;
   const weiter = () => [...form.querySelectorAll('input[name="weiter"]:checked')].map(x => Number(x.value));
-  const merken = () => entwurfMerken(sk, { art, thread: thread || '', ref: basis ? basis.notmuch_id : '', von: f.von.value, an: f.to.value, cc: f.cc.value, betreff: f.subject.value, text: f.body.value });
+  const start = { an: v.an, cc: v.cc, betreff: v.betreff };
+  const merken = () => {
+    const eigen = f.body.value.endsWith(zitat) ? f.body.value.slice(0, f.body.value.length - zitat.length) : f.body.value;
+    if (!eigen.trim() && f.body.value.length >= zitat.length && f.to.value === start.an && f.cc.value === start.cc && f.subject.value === start.betreff && basis) return entwurfWeg(sk);   // nur Zitat: kein Entwurf
+    entwurfMerken(sk, { art, thread: thread || '', ref: basis ? basis.notmuch_id : '', von: f.von.value, an: f.to.value, cc: f.cc.value, betreff: f.subject.value, text: f.body.value, weiter: weiter().join(',') });
+  };
   form.addEventListener('input', merken); form.addEventListener('change', merken);
   const daten = () => ({ von: f.von.value, an: f.to.value.trim().replace(/,\s*$/, ''), cc: f.cc.value.trim().replace(/,\s*$/, ''),
     betreff: f.subject.value, text: f.body.value, ref: basis ? basis.notmuch_id : '', art, weiter: weiter() });
@@ -1386,7 +1391,8 @@ function sucheVorschlaege(inp, tags) {
 /* Antwort-Blase: Entwurf je Unterhaltung (im Speicher), Strg+Enter sendet, Esc klappt zu */
 const entwuerfe = new Map();   // thread → Text der Blase; dauerhaft über entwurfMerken('blase:<thread>')
 function blaseMerken(tid, text) {
-  if (text) entwuerfe.set(tid, text); else entwuerfe.delete(tid);
+  if (!text.trim()) { entwuerfe.delete(tid); return entwurfWeg('blase:' + tid); }
+  entwuerfe.set(tid, text);
   const m = zustand.thread === tid ? letzteMail() : null;
   entwurfMerken('blase:' + tid, { art: 'blase', thread: tid, ref: m?.notmuch_id || '', von: $('#antwort-von').value, an: m ? antwortAn(m) : '', cc: '', betreff: m ? (/^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || '')) : '', text });
 }
@@ -1456,27 +1462,34 @@ $('#antwort-ki').addEventListener('click', async () => {
 /* ---------- Entwürfe: auf dem Server gespeichert (casa/entwuerfe.py), Liste „Entwürfe“ ---------- */
 const gespeichert = new Map();   // schluessel → Entwurf (Stand vom Server + eigene Änderungen)
 const speicherUhr = new Map();
+const geloescht = new Set();   // in dieser Sitzung gelöscht: ein älterer Server-Stand (paralleles GET) holt sie nicht zurück
+const kette = new Map();       // je Schlüssel nacheinander: Speichern und Löschen überholen sich nicht
+const nachKette = (k, fn) => { const p = (kette.get(k) || Promise.resolve()).then(fn, fn); kette.set(k, p); return p; };
 async function ladeEntwuerfe() {
   try {
     const r = await api('/casa/api/entwuerfe');
+    r.entwuerfe = r.entwuerfe.filter(e => !geloescht.has(e.schluessel));
     const offen = new Map([...speicherUhr.keys()].filter(k => gespeichert.has(k)).map(k => [k, gespeichert.get(k)]));   // noch nicht geschrieben: lokal gewinnt
     gespeichert.clear();
     for (const e of r.entwuerfe) gespeichert.set(e.schluessel, e);
     for (const [k, e] of offen) gespeichert.set(k, e);
-    for (const e of r.entwuerfe) if (e.art === 'blase' && e.thread && !entwuerfe.has(e.thread)) entwuerfe.set(e.thread, e.text);
+    // Blasen-Texte folgen dem Server (anderes Gerät hat gesendet/geändert); nur noch nicht Geschriebenes bleibt lokal
+    for (const tid of [...entwuerfe.keys()]) if (!gespeichert.has('blase:' + tid)) entwuerfe.delete(tid);
+    for (const [k, e] of gespeichert) if (e.art === 'blase' && e.thread && !speicherUhr.has(k)) entwuerfe.set(e.thread, e.text);
   } catch (e) { console.warn('Entwürfe', e); }
   zeigeEntwurfOrdner();
-  if (zustand.thread && !zustand.schreiben && !$('#antwort-text').value && document.activeElement !== $('#antwort-text')) antwortZeigen();
+  if (zustand.thread && !zustand.schreiben && document.activeElement !== $('#antwort-text') && $('#antwort').dataset.sendet == null
+      && $('#antwort-text').value !== (entwuerfe.get(zustand.thread) || '')) antwortZeigen();
 }
 function entwurfSchreibenJetzt(k) {
   clearTimeout(speicherUhr.get(k)); speicherUhr.delete(k);
   const e = gespeichert.get(k); if (!e) return;
-  return post('/casa/api/entwurf', { schluessel: k, ...e }).catch(x => toast('Entwurf nicht gespeichert: ' + x.message));
+  return nachKette(k, () => gespeichert.get(k) === e ? post('/casa/api/entwurf', { schluessel: k, ...e }).catch(x => toast('Entwurf nicht gespeichert: ' + x.message)) : null);
 }
 // 1 s nach dem letzten Tippen speichern; leerer Text = Entwurf weg
 function entwurfMerken(k, daten) {
   if (!daten.text.trim() && !(daten.an || '').trim()) return entwurfWeg(k);
-  const neu = !gespeichert.has(k);
+  const neu = !gespeichert.has(k); geloescht.delete(k);
   gespeichert.set(k, { ...daten, geaendert: Date.now() });
   if (neu) zeigeEntwurfOrdner();
   clearTimeout(speicherUhr.get(k));
@@ -1484,9 +1497,11 @@ function entwurfMerken(k, daten) {
 }
 function entwurfWeg(k) {
   clearTimeout(speicherUhr.get(k)); speicherUhr.delete(k);
+  if (k.startsWith('blase:')) entwuerfe.delete(k.slice(6));
+  geloescht.add(k);
   if (!gespeichert.delete(k)) return;
   zeigeEntwurfOrdner();
-  post('/casa/api/entwurf/loeschen', { schluessel: k }).catch(x => console.warn('Entwurf löschen', x));
+  nachKette(k, () => post('/casa/api/entwurf/loeschen', { schluessel: k }).catch(x => console.warn('Entwurf löschen', x)));
 }
 // Seite wird verlassen: Ausstehendes sofort schreiben (keepalive überlebt das Schließen)
 addEventListener('pagehide', () => { for (const k of [...speicherUhr.keys()]) { clearTimeout(speicherUhr.get(k)); speicherUhr.delete(k);
@@ -1519,7 +1534,7 @@ function zeigeEntwuerfe() {
         el('span', {}, (e.an ? 'An ' + e.an + ' · ' : '') + wann(e.geaendert / 1000)),
         el('small', {}, e.text.split('\n').find(z => z.trim() && !z.startsWith('>'))?.slice(0, 120) || '')),
       el('button', { type: 'button', class: 'knopf klein', 'aria-label': 'Entwurf löschen', title: 'Entwurf löschen', onclick: () => { const alt = { schluessel: k, ...e }; entwurfWeg(k); zeigeEntwuerfe();
-        toast('Entwurf gelöscht', [['Rückgängig', () => { gespeichert.set(k, e); entwurfSchreibenJetzt(k); zeigeEntwurfOrdner(); if (alt.art === 'blase') entwuerfe.set(alt.thread, alt.text); zeigeEntwuerfe(); }]]); } }, '✕')))),
+        toast('Entwurf gelöscht', [['Rückgängig', () => { geloescht.delete(k); gespeichert.set(k, e); entwurfSchreibenJetzt(k); zeigeEntwurfOrdner(); if (alt.art === 'blase') entwuerfe.set(alt.thread, alt.text); zeigeEntwuerfe(); }]]); } }, '✕')))),
     liste.length ? '' : el('div', { class: 'platzhalter' }, 'Keine Entwürfe.'));
   if (!schmal.matches) setModus('lesen');
   ansicht('mail');
@@ -1538,6 +1553,7 @@ function entwurfZiel() {
 }
 function entwurfBereich(t) {
   const s = t.selectionStart, e = t.selectionEnd, v = t.value;
+  if (e - s > 8000) return { modus: 'lesen', start: s, ende: s, zuLang: true };   // MAX_AUSWAHL in casa/entwuerfe.py
   if (e > s) return { modus: 'auswahl', start: s, ende: e };
   const zitat = t._zitat || '', eigenEnde = zitat && v.endsWith(zitat) ? v.length - zitat.length : v.length;
   if (!v.slice(0, eigenEnde).trim()) return { modus: 'leer', start: 0, ende: eigenEnde };
@@ -1557,6 +1573,7 @@ function entwurfPill() {
   const t = entwurfZiel(); if (!t) return null;
   const b = entwurfBereich(t);
   const [txt, title] = b.modus === 'auswahl' ? [`✎ Markierung (${b.ende - b.start} Zeichen): „${kurz(t.value.slice(b.start, b.ende), 40)}“`, 'Der Assistent sieht den Entwurf und darf nur die Markierung ändern']
+    : b.zuLang ? ['✎ Markierung zu lang (über 8000 Zeichen) – kleineren Teil markieren', 'Längere Markierungen kann der Assistent nicht vollständig ersetzen']
     : b.modus === 'leer' ? ['✎ Entwurf leer – der Assistent darf ihn schreiben', 'Der Assistent schreibt den Text über dem Zitat']
     : ['✎ Entwurf – markiere, was der Assistent ändern darf', 'Ohne Markierung liest der Assistent den Entwurf nur'];
   return el('span', { class: 'pill entwurf-pill' + (b.modus === 'lesen' ? ' leise' : ''), title }, txt);
@@ -1576,7 +1593,7 @@ function entwurfAnwenden(ziel, text, blase) {
   if (text == null) return;
   const karte = (inhalt, ...knoepfe) => blase.append(el('div', { class: 'karten' }, el('div', { class: 'karte' + (knoepfe.length ? ' ok' : ' fehler') }, el('span', {}, inhalt), ...knoepfe)));
   if (!ziel) return karte('Kein Entwurf offen – nichts übernommen.');
-  if (ziel.modus === 'lesen') return karte('Nicht übernommen: Markiere im Entwurf erst den Teil, den der Assistent ändern soll.');
+  if (ziel.modus === 'lesen') return karte(ziel.zuLang ? 'Nicht übernommen: Die Markierung ist zu lang (über 8000 Zeichen).' : 'Nicht übernommen: Markiere im Entwurf erst den Teil, den der Assistent ändern soll.');
   const t = ziel.feld, v = t.value;
   if (!t.isConnected || (t.id === 'antwort-text' && zustand.thread !== ziel.thread) || !v.startsWith(ziel.vorher) || v.slice(ziel.start, ziel.ende) !== ziel.alt)
     return karte('Nicht übernommen: Der Entwurf wurde inzwischen geändert oder geschlossen.');
