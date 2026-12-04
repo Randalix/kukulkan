@@ -122,7 +122,7 @@ def _starten(case: str, name: str) -> str:
     return sid
 
 
-def _auftrag(frage: str, kontext: str, quelle: str, erster: bool) -> Path:
+def _auftrag(frage: str, kontext: str, quelle: str, erster: bool, entwurf: str = "") -> Path:
     ordner = regeln.ORDNER / "codeman"
     ordner.mkdir(parents=True, exist_ok=True)
     teile = [f"# Anfrage von Joe aus {quelle}", "",
@@ -139,6 +139,9 @@ def _auftrag(frage: str, kontext: str, quelle: str, erster: bool) -> Path:
                   "<<<KONTEXT", kontext.strip()[-MAX_KONTEXT:], "KONTEXT>>>"]
     elif not erster:
         teile += ["", "(Folgefrage, Kontext wie zuvor.)"]
+    if entwurf.strip():   # aktueller Entwurf mit Markierung, bei jeder Frage neu (entwuerfe.anweisung)
+        teile += ["", "## Entwurf", "", "Antworte als Text; schreibe für den Entwurf keine Datei, die Oberfläche",
+                  "übernimmt nur den ```entwurf-Block aus deiner Antwort.", entwurf.strip()]
     pfad = ordner / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}.md"
     pfad.write_text("\n".join(teile) + "\n", encoding="utf8")
     os.chmod(pfad, 0o600)
@@ -153,7 +156,7 @@ def _auftrag(frage: str, kontext: str, quelle: str, erster: bool) -> Path:
 
 
 def frage(case: str, schluessel: str, text: str, kontext: str = "", quelle: str = "der Mail-App",
-          name: str = "") -> Dict[str, Any]:
+          name: str = "", entwurf: str = "") -> Dict[str, Any]:
     """Frage an den Agenten im Case schicken (startet ihn beim ersten Mal). → {sitzung, link, gesendet, neu}"""
     if case not in cases():
         raise regeln.RegelFehler("unbekannter Codeman-Case")
@@ -166,7 +169,7 @@ def frage(case: str, schluessel: str, text: str, kontext: str = "", quelle: str 
     neu = info is None or info.get("status") in ("stopped", "error")
     if neu:
         sid = _starten(case, name or f"mail: {text.strip()[:40]}")
-    pfad = _auftrag(text, kontext if neu else "", quelle, neu)
+    pfad = _auftrag(text, kontext if neu else "", quelle, neu, entwurf)
     gesendet = int(time.time() * 1000)
     # Ohne useMux nimmt Codeman für „<Text>\r“ selbst den Mux-Weg und antwortet erst nach dem
     # Enter. Ohne `wait` kommt KEIN `delivered` zurück (nur {}), Fehler sind nur `dropped`

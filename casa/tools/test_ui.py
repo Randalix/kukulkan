@@ -42,7 +42,10 @@ class FakeLLM(BaseHTTPRequestHandler):
         if d.get('tools'):   # Assistent mit Taskwarrior-Werkzeug (aktionen.agent)
             letzte = d['messages'][-1]
             user = [m['content'] for m in d['messages'] if m['role'] == 'user'][-1]
-            if 'Glühbirne' in user and letzte['role'] == 'user':
+            if '<<<ENTWURF' in sys_ and 'ENTWURF-TEST' in user:   # Assistent im Entwurf: liefert immer einen Block
+                neu = 'KURZ' if '[[MARKIERUNG]]' in sys_ else 'Geschrieben vom Fake'
+                msg = {'role': 'assistant', 'content': f'Erledigt.\n\n```entwurf\n{neu}\n```'}
+            elif 'Glühbirne' in user and letzte['role'] == 'user':
                 msg = {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'c1', 'type': 'function', 'function': {
                     'name': 'task', 'arguments': json.dumps({'args': ['add', 'project:haus', '--', 'Glühbirne versetzen']})}}]}
             elif 'Glühbirne' in user:
@@ -932,6 +935,101 @@ try:
                          ({'query': 'from:a', 'plus': ['a b']}, 'Tag mit Leerzeichen'),
                          ({'query': 'from:a) or (*', 'plus': ['x']}, 'Ausbruch aus der Klammer'), ({'query': 'from:"a', 'plus': ['x']}, 'offenes Anführungszeichen')]:
             ok(roh('casa/api/regel/pruefen', bad, dict(js, **{'X-Casa': '1'})) == 400, f'Regel abgelehnt: {was}')
+
+        # Entwürfe auf dem Server + Assistent schreibt nur in die Markierung (Joe 04.12.)
+        print('Entwürfe + Assistent im Entwurf')
+        p = neue_seite(b, 1440, 900, filter=False)
+        entw = lambda: json.loads(urlopen(basis + 'casa/api/entwuerfe').read())['entwuerfe']
+        for x in entw():   # Reste der Tests oben (Blase/Formular speichern jetzt auf dem Server)
+            urlopen(Request(basis + 'casa/api/entwurf/loeschen', json.dumps({'schluessel': x['schluessel']}).encode(), {'Content-Type': 'application/json', 'X-Casa': '1'}))
+        p.reload(); p.wait_for_selector('.thr')
+        ok(p.locator('#entwurf-ordner').count() == 0, 'ohne Entwürfe kein Ordner „Entwürfe“')
+        p.locator('.thr').first.click(); p.wait_for_selector('#antwort:not([hidden])')
+        tid = p.evaluate('zustand.thread')
+        p.click('#antwort-text'); p.fill('#antwort-text', 'Hallo Anna,\ndas ist viel zu lang\nGruß Joe'); time.sleep(1.6)
+        e = [x for x in entw() if x['schluessel'] == 'blase:' + tid]
+        ok(e and e[0]['text'] == 'Hallo Anna,\ndas ist viel zu lang\nGruß Joe' and e[0]['betreff'].lower().startswith('re:'), 'Blase: Entwurf nach 1 s auf dem Server')
+        p.reload(); p.wait_for_selector('.thr')
+        ok(p.locator('#entwurf-ordner').inner_text().replace('\n', ' ') == 'Entwürfe 1', f'Ordner „Entwürfe 1“ ({p.locator("#entwurf-ordner").inner_text()!r})')
+        p.locator(f'.thr[data-thread="{tid}"]').click(); p.wait_for_selector('#antwort:not([hidden])')
+        ok(p.locator('#antwort-text').input_value() == 'Hallo Anna,\ndas ist viel zu lang\nGruß Joe', 'Blase: Entwurf nach Neuladen wieder da')
+        # Markierung → Pill → Assistent ersetzt genau die Markierung
+        p.evaluate('kiOeffnen()'); p.wait_for_selector('#ki-text', state='visible')
+        p.click('#antwort-text'); p.evaluate("(() => { const t = $('#antwort-text'), i = t.value.indexOf('das ist'); t.setSelectionRange(i, i + 20); t.dispatchEvent(new Event('select')); })()"); time.sleep(0.2)
+        pill = p.locator('#ki-kontext .entwurf-pill').inner_text()
+        ok('Markierung (20 Zeichen)' in pill and 'das ist viel zu lang' in pill, f'Kontext zeigt die Markierung ({pill!r})')
+        if bilder: p.screenshot(path=str(bilder / 'breit-entwurf-markierung.png'))
+        n0 = p.locator('#ki-verlauf .karte').count()
+        p.fill('#ki-text', 'ENTWURF-TEST kürzer'); p.press('#ki-text', 'Enter')
+        p.wait_for_function(f"document.querySelectorAll('#ki-verlauf .karte').length > {n0}", timeout=15000)
+        ok(p.locator('#antwort-text').input_value() == 'Hallo Anna,\nKURZ\nGruß Joe', f'nur die Markierung ersetzt ({p.locator("#antwort-text").input_value()!r})')
+        ok('Markierung ersetzt' in p.locator('#ki-verlauf .karte').last.inner_text() and '```' not in p.locator('#ki-verlauf .blase.ki').last.inner_text(), 'Karte „Markierung ersetzt“, Block nicht im Chat')
+        ok(p.evaluate("[$('#antwort-text').selectionStart, $('#antwort-text').selectionEnd]") == [12, 16], 'neuer Text bleibt markiert (Folgewunsch möglich)')
+        if bilder: p.screenshot(path=str(bilder / 'breit-entwurf-ersetzt.png'))
+        time.sleep(1.4)
+        ok([x for x in entw() if x['schluessel'] == 'blase:' + tid][0]['text'] == 'Hallo Anna,\nKURZ\nGruß Joe', 'Änderung des Assistenten gespeichert')
+        p.locator('#ki-verlauf .karte button', has_text='Zurücknehmen').last.click()
+        ok(p.locator('#antwort-text').input_value() == 'Hallo Anna,\ndas ist viel zu lang\nGruß Joe', 'Zurücknehmen stellt den Text wieder her')
+        # ohne Markierung: Modell liefert trotzdem einen Block → nichts geändert
+        p.click('#antwort-text'); p.evaluate("(() => { const t = $('#antwort-text'); t.setSelectionRange(5, 5); t.dispatchEvent(new Event('select')); })()"); time.sleep(0.2)
+        ok('markiere' in p.locator('#ki-kontext .entwurf-pill').inner_text(), 'ohne Markierung: Hinweis „markiere …“')
+        n0 = p.locator('#ki-verlauf .karte').count()
+        p.fill('#ki-text', 'ENTWURF-TEST schreib alles neu'); p.press('#ki-text', 'Enter')
+        p.wait_for_function(f"document.querySelectorAll('#ki-verlauf .karte').length > {n0}", timeout=15000)
+        ok(p.locator('#antwort-text').input_value() == 'Hallo Anna,\ndas ist viel zu lang\nGruß Joe' and 'Nicht übernommen' in p.locator('#ki-verlauf .karte').last.inner_text(),
+           'ohne Markierung bleibt der Entwurf unverändert')
+        # Markierung, dann tippt Joe vor der Antwort weiter → nicht übernehmen
+        p.evaluate("(() => { const t = $('#antwort-text'); t.focus(); t.setSelectionRange(0, 5); t.dispatchEvent(new Event('select')); })()")
+        z = p.evaluate("(() => { const z = entwurfFuerKi(); $('#antwort-text').value = 'X' + $('#antwort-text').value; const b = el('div'); entwurfAnwenden(z, 'NEU', b); return b.textContent; })()")
+        ok('inzwischen geändert' in z and p.locator('#antwort-text').input_value().startswith('XHallo'), 'Entwurf zwischendurch geändert: nichts übernommen')
+        # leerer Entwurf: darf geschrieben werden
+        p.click('#antwort-weg'); time.sleep(0.3)
+        ok(not [x for x in entw() if x['schluessel'] == 'blase:' + tid], 'Verwerfen löscht den gespeicherten Entwurf')
+        p.click('#antwort-text'); time.sleep(0.1)
+        ok('leer' in p.locator('#ki-kontext .entwurf-pill').inner_text(), 'leerer Entwurf: Pill „Entwurf leer“')
+        n0 = p.locator('#ki-verlauf .karte').count()
+        p.fill('#ki-text', 'ENTWURF-TEST schreib eine Antwort'); p.press('#ki-text', 'Enter')
+        p.wait_for_function(f"document.querySelectorAll('#ki-verlauf .karte').length > {n0}", timeout=15000)
+        ok(p.locator('#antwort-text').input_value() == 'Geschrieben vom Fake', 'leerer Entwurf wird befüllt')
+        p.click('#antwort-weg'); time.sleep(0.3)
+        # Formular „Antwort“ mit Zitat: leerer eigener Text → vor das Zitat, Zitat unverändert
+        p.evaluate("schreiben(letzteMail())"); p.wait_for_selector('#schreiben')
+        zitat = p.locator('#schreiben textarea').input_value()
+        p.evaluate('kiOeffnen()'); p.wait_for_selector('#ki-text', state='visible')
+        p.click('#schreiben textarea'); p.evaluate("$('#schreiben textarea').setSelectionRange(0, 0)"); time.sleep(0.1)
+        n0 = p.locator('#ki-verlauf .karte').count()
+        p.fill('#ki-text', 'ENTWURF-TEST schreib'); p.press('#ki-text', 'Enter')
+        p.wait_for_function(f"document.querySelectorAll('#ki-verlauf .karte').length > {n0}", timeout=15000)
+        if bilder: p.screenshot(path=str(bilder / 'breit-entwurf-formular.png'))
+        ok(p.locator('#schreiben textarea').input_value() == 'Geschrieben vom Fake' + zitat and zitat.startswith('\n\n'), 'Formular: Text vor das Zitat, Zitat unverändert')
+        time.sleep(1.4)
+        e = [x for x in entw() if x['art'] == 'antwort']
+        ok(len(e) == 1 and e[0]['thread'] == tid and e[0]['text'].startswith('Geschrieben vom Fake'), 'Formular-Entwurf gespeichert')
+        # neue Mail: speichern, über die Liste „Entwürfe“ wieder öffnen, verwerfen + rückgängig
+        p.click('#neu-kopf'); p.wait_for_selector('#schreiben')
+        p.fill('#schreiben input[name="to"]', 'bertha@beispiel.example'); p.fill('#schreiben input[name="subject"]', 'Entwurf-Test')
+        p.fill('#schreiben textarea', 'Neue Mail im Entwurf'); time.sleep(1.4)
+        p.reload(); p.wait_for_selector('.thr'); p.wait_for_selector('#entwurf-ordner')
+        ok(p.locator('#entwurf-ordner .neu-n').inner_text() == '2', 'Ordner zählt 2 Entwürfe (Formular-Antwort + neu)')
+        p.click('#entwurf-ordner'); p.wait_for_selector('.entwurfliste')
+        ok(p.locator('.entwurf-auf').count() == 2 and 'Entwurf-Test' in p.locator('.entwurf-auf').first.inner_text(), 'Liste „Entwürfe“, neueste oben')
+        if bilder: p.screenshot(path=str(bilder / 'breit-entwuerfe-liste.png'))
+        p.locator('.entwurf-auf').first.click(); p.wait_for_selector('#schreiben')
+        ok(p.locator('#schreiben input[name="to"]').input_value() == 'bertha@beispiel.example' and p.locator('#schreiben textarea').input_value() == 'Neue Mail im Entwurf',
+           'neue Mail aus der Liste wieder geöffnet')
+        p.click('#schreiben button[name="verwerfen"]'); time.sleep(0.4)
+        ok(not [x for x in entw() if x['art'] == 'neu'], 'Verwerfen löscht die neue Mail')
+        p.locator('#toast button', has_text='Rückgängig').click(); p.wait_for_selector('#schreiben'); time.sleep(1.4)
+        ok([x['betreff'] for x in entw() if x['art'] == 'neu'] == ['Entwurf-Test'], 'Rückgängig nach Verwerfen: Entwurf wieder da')
+        # Senden löscht den Entwurf
+        p.click('#schreiben button[type="submit"]'); p.wait_for_function("!document.querySelector('#schreiben')", timeout=15000); time.sleep(0.5)
+        ok(not [x for x in entw() if x['art'] == 'neu'], 'nach dem Senden ist der Entwurf weg')
+        p.evaluate("setModus('uebersicht')")
+        p.click('#entwurf-ordner'); p.wait_for_selector('.entwurfliste')
+        p.locator('.entwurf-zeile button[aria-label="Entwurf löschen"]').first.click(); time.sleep(0.4)
+        ok(not entw() and p.locator('#entwurf-ordner').count() == 0, 'Löschen in der Liste, Ordner verschwindet')
+        ok(not p.jsfehler, f'keine JS-Fehler {p.jsfehler}')
+        p.close()
 
         # Ordner „Gesendet“ als Reiter, Zeilen zeigen die Empfänger
         print('Gesendet + Links')

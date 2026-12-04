@@ -260,6 +260,12 @@
   body:has(#ki-ziel.codeman) #ki-modell { display: none; }
   .blase .cm-link { display: block; margin-top: 6px; font-size: 12px; color: var(--akzent); }
   .blase.md { white-space: normal; }
+  .ki-kontext { flex-wrap: wrap; }
+  .entwurf-pill.leise { color: var(--leise); font-style: italic; }
+  .entwurfliste { list-style: none; margin: 0; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .entwurf-zeile { display: flex; gap: 8px; align-items: center; }
+  .entwurf-auf { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 10px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); cursor: pointer; }
+  .entwurf-auf span, .entwurf-auf small { color: var(--leise); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #kategorien { padding-top: 0; }
   #kat-wahl { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--linie); border-radius: 10px; background: var(--karte); color: inherit; }
   .ki-eingabe textarea { flex: 1; min-height: 64px; max-height: 45vh; font-size: 15px; resize: none; padding: 9px 10px; border: 1px solid var(--linie); border-radius: 12px; background: var(--karte); }
@@ -615,6 +621,7 @@ async function ladeMeta() {
       return el('button', { class: 'kat' + (k.neu ? ' hat-neue' : ''), 'data-tag': k.tag, type: 'button', 'data-query': k.query, 'aria-pressed': k.query === zustand.query, onclick: () => suche(k.query),
         title: k.hilfe + (z ? `\nNeueste: ${voll(z.from)} – ${z.subject} (${wann(z.date)})` : '') },
         el('span', { class: 'kat-kopf' }, k.name, k.neu ? el('span', { class: 'neu-n' }, `${k.neu} neu`) : null)); }));
+    zeigeEntwurfOrdner();
     $('#kat-chips').replaceChildren(...[...m.kategorien].sort((a, b) => (b.neu > 0) - (a.neu > 0)).map(k => el('button', { class: 'chip', type: 'button', 'data-query': k.query, 'data-tag': k.tag, 'aria-pressed': k.query === zustand.query, title: k.hilfe, onclick: () => suche(k.query) },
       k.name, k.neu ? el('span', { class: 'n neu' }, k.neu) : null)));
     zeigeKatNeu();
@@ -1022,7 +1029,7 @@ async function oeffne(tid, push = true) {
 }
 async function oeffneJetzt(tid, push = true) {
   vorschauZu();
-  zustand.thread = tid; zustand.schreiben = null;
+  zustand.thread = tid; zustand.schreiben = null; entwurfFeld = null;
   if (!schmal.matches && document.body.dataset.modus !== 'lesen') setModus('lesen');
   setCursor(tid);
   for (const b of document.querySelectorAll('.thr')) b.setAttribute('aria-current', b.dataset.thread === tid);
@@ -1171,14 +1178,17 @@ function weiterKopf(m) {
   return '\n\n---------- Weitergeleitete Nachricht ----------\n' + z.map(([k, v]) => `${k}: ${v}`).join('\n') + '\n\n' + (m.body['text/plain'] || '');
 }
 // art: 'neu' | 'antwort' | 'weiterleiten'
-function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu') {
-  zustand.schreiben = basis ? basis.notmuch_id : 'neu';
+function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu', schluessel = null) {
+  zustand.schreiben = basis ? basis.notmuch_id : 'neu'; entwurfFeld = null;
+  // gespeicherter Entwurf (casa/entwuerfe.py): Antwort/Weiterleiten je Mail, neue Mail mit eigenem Schlüssel
+  const sk = schluessel || (basis ? `${art}:${basis.notmuch_id}` : 'neu:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
   const fwd = art === 'weiterleiten';
   const re = !basis ? '' : fwd ? (/^(fwd?|wg):/i.test(basis.subject || '') ? basis.subject : 'Fwd: ' + (basis.subject || ''))
     : (/^re:/i.test(basis.subject || '') ? basis.subject : 'Re: ' + (basis.subject || ''));
   const zitat = !basis ? '' : fwd ? weiterKopf(basis) : '\n\n' + (name(basis.from) || basis.from) + ' schrieb:\n' + (basis.body['text/plain'] || '').split('\n').map(z => '> ' + z).join('\n');
   const orig = fwd ? (basis.attachments || []) : [];
-  const v = vorlage || { von: absenderFuer(basis), an: basis && !fwd ? antwortAn(basis) : '', cc: '', betreff: re, text: zitat, dateien: [], weiter: orig.map((_, i) => i) };
+  const alt = !vorlage && gespeichert.get(sk);
+  const v = vorlage || (alt ? { von: alt.von, an: alt.an, cc: alt.cc, betreff: alt.betreff, text: alt.text, dateien: [], weiter: orig.map((_, i) => i) } : null) || { von: absenderFuer(basis), an: basis && !fwd ? antwortAn(basis) : '', cc: '', betreff: re, text: zitat, dateien: [], weiter: orig.map((_, i) => i) };
   const dateien = [...(v.dateien || [])];
   $('#mail-titel').textContent = basis ? re : 'Neue Mail';
   $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
@@ -1210,11 +1220,12 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu') {
       el('label', {}, 'An', kontaktFeld('to', v.an)),
       el('label', {}, 'Cc', kontaktFeld('cc', v.cc)),
       el('label', {}, 'Betreff', el('input', { name: 'subject', type: 'text', value: v.betreff })),
-      (() => { const t = el('textarea', { name: 'body' }); t.value = v.text; return t; })(),
+      (() => { const t = el('textarea', { name: 'body' }); t.value = v.text; t._zitat = zitat; return t; })(),
       liste, waehler),
     el('div', { class: 'umschalter' },
       el('button', { class: 'knopf primaer', type: 'submit', disabled: aus, title: aus ? 'Senden ist aus' : 'Strg+Enter' }, 'Senden'),
-      el('button', { class: 'knopf', type: 'button', name: 'verwerfen', onclick: () => zustand.thread ? oeffne(zustand.thread, false) : leer() }, 'Verwerfen')),
+      el('button', { class: 'knopf', type: 'button', name: 'verwerfen', onclick: () => { const sicher = { ...daten(), dateien: [...dateien] }, war = gespeichert.has(sk); entwurfWeg(sk); zustand.thread ? oeffne(zustand.thread, false) : leer();
+        if (war) toast('Entwurf verworfen', [['Rückgängig', () => { zustand.thread = thread; schreiben(basis, sicher, art, sk); $('#schreiben').dispatchEvent(new Event('input')); }]]); } }, 'Verwerfen')),
     hinweis);
   zeigeDateien();
   // Dateien ins Formular ziehen
@@ -1223,6 +1234,8 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu') {
   form.addEventListener('drop', e => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); form.classList.remove('ziehen'); if (form.dataset.sendet == null) dazu([...e.dataTransfer.files]); });
   const f = form.elements;
   const weiter = () => [...form.querySelectorAll('input[name="weiter"]:checked')].map(x => Number(x.value));
+  const merken = () => entwurfMerken(sk, { art, thread: thread || '', ref: basis ? basis.notmuch_id : '', von: f.von.value, an: f.to.value, cc: f.cc.value, betreff: f.subject.value, text: f.body.value });
+  form.addEventListener('input', merken); form.addEventListener('change', merken);
   const daten = () => ({ von: f.von.value, an: f.to.value.trim().replace(/,\s*$/, ''), cc: f.cc.value.trim().replace(/,\s*$/, ''),
     betreff: f.subject.value, text: f.body.value, ref: basis ? basis.notmuch_id : '', art, weiter: weiter() });
   form.addEventListener('submit', async e => {
@@ -1238,8 +1251,8 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu') {
     sperre(false);
     sendeVerzoegert(d, {
       gesperrt: sperre,
-      fertig: () => { if (form.isConnected) { thread ? oeffne(thread, false) : leer(); } if (thread) ladeMetaBald(); },
-      zurueck: () => { if (!form.isConnected) schreiben(basis, sicher, art); },
+      fertig: () => { entwurfWeg(sk); if (form.isConnected) { thread ? oeffne(thread, false) : leer(); } if (thread) ladeMetaBald(); },
+      zurueck: () => { if (!form.isConnected) schreiben(basis, sicher, art, sk); },
     });
   });
   f.body.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
@@ -1247,6 +1260,7 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu') {
   if (!schmal.matches) setModus('lesen');
   ansicht('mail');
   if (!vorlage) { if (fwd) f.to.focus(); else $('#schreiben textarea').setSelectionRange(0, 0); }
+  kiKontextBald();
 }
 /* Kontakt-Vorschläge (An/Cc): letztes Stück nach dem Komma → /casa/api/kontakte */
 function kontaktFeld(feld, wert) {
@@ -1370,7 +1384,12 @@ function sucheVorschlaege(inp, tags) {
   };
 }
 /* Antwort-Blase: Entwurf je Unterhaltung (im Speicher), Strg+Enter sendet, Esc klappt zu */
-const entwuerfe = new Map();
+const entwuerfe = new Map();   // thread → Text der Blase; dauerhaft über entwurfMerken('blase:<thread>')
+function blaseMerken(tid, text) {
+  if (text) entwuerfe.set(tid, text); else entwuerfe.delete(tid);
+  const m = zustand.thread === tid ? letzteMail() : null;
+  entwurfMerken('blase:' + tid, { art: 'blase', thread: tid, ref: m?.notmuch_id || '', von: $('#antwort-von').value, an: m ? antwortAn(m) : '', cc: '', betreff: m ? (/^re:/i.test(m.subject || '') ? m.subject : 'Re: ' + (m.subject || '')) : '', text });
+}
 // Antwort-Ziel: bei eigener (gesendeter) Mail deren Empfänger, sonst Reply-To bzw. Absender
 const quote = a => { const t = (a || '').trim(), r = t.match(/^(.*?)\s*<([^<>]+)>$/); if (!r) return t; const n = r[1].replace(/["\\]/g, '').trim(); return n ? `"${n}" <${r[2]}>` : r[2]; };
 const antwortListe = m => (m.tags.includes('sent') && m.to?.length ? m.to : [m.reply_to?.[0] || m.from]);
@@ -1391,19 +1410,19 @@ function antwortZeigen() {
   f.classList.toggle('offen', !!$('#antwort-text').value); antwortHoehe();
 }
 function antwortZu(leeren = false) {
-  if (leeren) { entwuerfe.delete(zustand.thread); $('#antwort-text').value = ''; }
+  if (leeren) { entwuerfe.delete(zustand.thread); entwurfWeg('blase:' + zustand.thread); $('#antwort-text').value = ''; }
   if (!$('#antwort-text').value) $('#antwort').classList.remove('offen');
   antwortHoehe();
 }
 $('#antwort-text').addEventListener('focus', () => $('#antwort').classList.add('offen'));
-$('#antwort-text').addEventListener('input', e => { entwuerfe.set(zustand.thread, e.target.value); antwortHoehe(); });
+$('#antwort-text').addEventListener('input', e => { blaseMerken(zustand.thread, e.target.value); antwortHoehe(); });
 $('#antwort-text').addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.preventDefault(); e.target.blur(); antwortZu(); }
   else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#antwort').requestSubmit(); }
 });
 $('#antwort').addEventListener('focusout', e => { if (!$('#antwort').contains(e.relatedTarget)) setTimeout(() => { if (!$('#antwort').contains(document.activeElement)) antwortZu(); }, 0); });
 $('#antwort-weg').addEventListener('click', () => antwortZu(true));
-$('#antwort-gross').addEventListener('click', () => { const text = $('#antwort-text').value, m = letzteMail(); if (!m) return; schreiben(m); const t = $('#schreiben textarea'); t.value = text + t.value; t.focus(); t.setSelectionRange(text.length, text.length); });
+$('#antwort-gross').addEventListener('click', () => { const text = $('#antwort-text').value, m = letzteMail(); if (!m) return; entwuerfe.delete(zustand.thread); entwurfWeg('blase:' + zustand.thread); schreiben(m); const t = $('#schreiben textarea'); t.value = text + t.value; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); t.setSelectionRange(text.length, text.length); });
 $('#antwort').addEventListener('submit', e => {
   e.preventDefault();
   const f = $('#antwort'), t = $('#antwort-text'), m = letzteMail(), tid = zustand.thread;
@@ -1414,7 +1433,7 @@ $('#antwort').addEventListener('submit', e => {
   const d = { von: $('#antwort-von').value, an: antwortAn(m), cc: '', betreff, text: t.value, ref: m.notmuch_id, art: 'antwort' };
   sendeVerzoegert(d, {
     gesperrt: an => { t.readOnly = an; $('#antwort-senden').disabled = an; $('#antwort-von').disabled = an; $('#antwort-weg').disabled = an; $('#antwort-gross').disabled = an; if (an) f.dataset.sendet = ''; else delete f.dataset.sendet; },
-    fertig: () => { entwuerfe.delete(tid); if (zustand.thread === tid) { t.value = ''; antwortZu(true); oeffne(tid, false); } ladeMetaBald(); },
+    fertig: () => { entwuerfe.delete(tid); entwurfWeg('blase:' + tid); if (zustand.thread === tid) { t.value = ''; antwortZu(true); oeffne(tid, false); } ladeMetaBald(); },
     zurueck: () => { if (zustand.thread !== tid) entwuerfe.set(tid, d.text); },
   });
 });
@@ -1428,14 +1447,152 @@ $('#antwort-ki').addEventListener('click', async () => {
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     const leser = r.body.getReader(), dec = new TextDecoder(); let text = '';
     for (;;) { const { done, value } = await leser.read(); if (done) break; text += dec.decode(value, { stream: true }); if (zustand.thread === tid) { t.value = text; $('#antwort').classList.add('offen'); antwortHoehe(); } }
-    entwuerfe.set(tid, text.trim());
+    blaseMerken(tid, text.trim());
     if (zustand.thread === tid) { t.value = text.trim(); $('#antwort').classList.add('offen'); antwortHoehe(); t.focus(); }
     $('#antwort-hinweis').textContent = vorher;
   } catch (e) { $('#antwort-hinweis').textContent = 'Entwurf fehlgeschlagen: ' + e.message; }
   finally { knopf.disabled = false; }
 });
+/* ---------- Entwürfe: auf dem Server gespeichert (casa/entwuerfe.py), Liste „Entwürfe“ ---------- */
+const gespeichert = new Map();   // schluessel → Entwurf (Stand vom Server + eigene Änderungen)
+const speicherUhr = new Map();
+async function ladeEntwuerfe() {
+  try {
+    const r = await api('/casa/api/entwuerfe');
+    const offen = new Map([...speicherUhr.keys()].filter(k => gespeichert.has(k)).map(k => [k, gespeichert.get(k)]));   // noch nicht geschrieben: lokal gewinnt
+    gespeichert.clear();
+    for (const e of r.entwuerfe) gespeichert.set(e.schluessel, e);
+    for (const [k, e] of offen) gespeichert.set(k, e);
+    for (const e of r.entwuerfe) if (e.art === 'blase' && e.thread && !entwuerfe.has(e.thread)) entwuerfe.set(e.thread, e.text);
+  } catch (e) { console.warn('Entwürfe', e); }
+  zeigeEntwurfOrdner();
+  if (zustand.thread && !zustand.schreiben && !$('#antwort-text').value && document.activeElement !== $('#antwort-text')) antwortZeigen();
+}
+function entwurfSchreibenJetzt(k) {
+  clearTimeout(speicherUhr.get(k)); speicherUhr.delete(k);
+  const e = gespeichert.get(k); if (!e) return;
+  return post('/casa/api/entwurf', { schluessel: k, ...e }).catch(x => toast('Entwurf nicht gespeichert: ' + x.message));
+}
+// 1 s nach dem letzten Tippen speichern; leerer Text = Entwurf weg
+function entwurfMerken(k, daten) {
+  if (!daten.text.trim() && !(daten.an || '').trim()) return entwurfWeg(k);
+  const neu = !gespeichert.has(k);
+  gespeichert.set(k, { ...daten, geaendert: Date.now() });
+  if (neu) zeigeEntwurfOrdner();
+  clearTimeout(speicherUhr.get(k));
+  speicherUhr.set(k, setTimeout(() => entwurfSchreibenJetzt(k), 1000));
+}
+function entwurfWeg(k) {
+  clearTimeout(speicherUhr.get(k)); speicherUhr.delete(k);
+  if (!gespeichert.delete(k)) return;
+  zeigeEntwurfOrdner();
+  post('/casa/api/entwurf/loeschen', { schluessel: k }).catch(x => console.warn('Entwurf löschen', x));
+}
+// Seite wird verlassen: Ausstehendes sofort schreiben (keepalive überlebt das Schließen)
+addEventListener('pagehide', () => { for (const k of [...speicherUhr.keys()]) { clearTimeout(speicherUhr.get(k)); speicherUhr.delete(k);
+  const e = gespeichert.get(k); if (e) fetch('/casa/api/entwurf', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ schluessel: k, ...e }) }); } });
+function zeigeEntwurfOrdner() {
+  const n = gespeichert.size; let b = $('#entwurf-ordner');
+  if (!n) { b?.remove(); return; }
+  if (!b) {
+    b = el('button', { class: 'kat ordner', id: 'entwurf-ordner', type: 'button', onclick: () => zeigeEntwuerfe() }, el('span', { class: 'kat-kopf' }, 'Entwürfe', el('span', { class: 'neu-n' }, '')));
+    const ord = $('#kategorien').querySelectorAll('.ordner'); if (ord.length) ord[ord.length - 1].after(b); else $('#kategorien').prepend(b);
+  }
+  b.querySelector('.neu-n').textContent = n;
+}
+async function entwurfOeffnen(e) {
+  if (e.art === 'blase') { await oeffne(e.thread); $('#antwort-text').focus(); return; }
+  if (e.art === 'neu') { zustand.thread = null; return schreiben(null, { ...e, dateien: [] }, 'neu', e.schluessel); }
+  if (e.thread) await oeffne(e.thread);
+  const m = zustand.msgs.find(x => x.notmuch_id === e.ref);
+  if (!m) { toast('Die Mail zu diesem Entwurf ist nicht mehr da – als neue Mail geöffnet'); zustand.thread = null; return schreiben(null, { ...e, dateien: [] }, 'neu', e.schluessel); }
+  schreiben(m, null, e.art);
+}
+function zeigeEntwuerfe() {
+  zustand.thread = null; zustand.schreiben = null; entwurfFeld = null;
+  $('#mail-titel').textContent = 'Entwürfe'; $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
+  const liste = [...gespeichert.entries()].sort((a, b) => b[1].geaendert - a[1].geaendert);
+  $('#mail-scroll').replaceChildren(el('ul', { class: 'liste entwurfliste' }, ...liste.map(([k, e]) =>
+    el('li', { class: 'entwurf-zeile' },
+      el('button', { type: 'button', class: 'entwurf-auf', onclick: () => entwurfOeffnen({ schluessel: k, ...e }) },
+        el('b', {}, e.betreff || (e.art === 'blase' ? 'Antwort' : '(kein Betreff)')),
+        el('span', {}, (e.an ? 'An ' + e.an + ' · ' : '') + wann(e.geaendert / 1000)),
+        el('small', {}, e.text.split('\n').find(z => z.trim() && !z.startsWith('>'))?.slice(0, 120) || '')),
+      el('button', { type: 'button', class: 'knopf klein', 'aria-label': 'Entwurf löschen', title: 'Entwurf löschen', onclick: () => { const alt = { schluessel: k, ...e }; entwurfWeg(k); zeigeEntwuerfe();
+        toast('Entwurf gelöscht', [['Rückgängig', () => { gespeichert.set(k, e); entwurfSchreibenJetzt(k); zeigeEntwurfOrdner(); if (alt.art === 'blase') entwuerfe.set(alt.thread, alt.text); zeigeEntwuerfe(); }]]); } }, '✕')))),
+    liste.length ? '' : el('div', { class: 'platzhalter' }, 'Keine Entwürfe.'));
+  if (!schmal.matches) setModus('lesen');
+  ansicht('mail');
+}
+
+/* ---------- Assistent im Entwurf: sieht die Markierung, ändert nur sie (Joe 04.12.) ----------
+   Ziel ist der zuletzt benutzte Entwurf (Antwort-Blase oder Schreib-Formular). Änderbar ist nur die Markierung;
+   ohne Markierung nichts, außer der eigene Text ist noch leer. Der Ersatz kommt im Block ```entwurf und wird nur
+   in den beim Fragen gemerkten Bereich gesetzt – alles andere bleibt, egal was das Modell schreibt. */
+let entwurfFeld = null;
+function entwurfZiel() {
+  const t = entwurfFeld;
+  if (!t?.isConnected) return null;
+  if (t.id === 'antwort-text' && ($('#antwort').hidden || !zustand.thread)) return null;
+  return t;
+}
+function entwurfBereich(t) {
+  const s = t.selectionStart, e = t.selectionEnd, v = t.value;
+  if (e > s) return { modus: 'auswahl', start: s, ende: e };
+  const zitat = t._zitat || '', eigenEnde = zitat && v.endsWith(zitat) ? v.length - zitat.length : v.length;
+  if (!v.slice(0, eigenEnde).trim()) return { modus: 'leer', start: 0, ende: eigenEnde };
+  return { modus: 'lesen', start: s, ende: s };
+}
+function entwurfFuerKi() {
+  const t = entwurfZiel(); if (!t) return null;
+  const b = entwurfBereich(t), v = t.value, f = t.form?.elements;
+  const daten = { modus: b.modus, vor: v.slice(0, b.start), auswahl: v.slice(b.start, b.ende), nach: v.slice(b.ende),
+    an: t.id === 'antwort-text' ? $('#antwort-an').textContent.replace(/^An /, '') : f?.to?.value || '',
+    betreff: t.id === 'antwort-text' ? (letzteMail()?.subject || '') : f?.subject?.value || '' };
+  if (b.modus === 'lesen') { daten.vor = v; daten.auswahl = daten.nach = ''; }
+  return { feld: t, ...b, alt: v.slice(b.start, b.ende), vorher: v.slice(0, b.start), thread: zustand.thread, daten };
+}
+const kurz = (s, n) => { s = s.replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+function entwurfPill() {
+  const t = entwurfZiel(); if (!t) return null;
+  const b = entwurfBereich(t);
+  const [txt, title] = b.modus === 'auswahl' ? [`✎ Markierung (${b.ende - b.start} Zeichen): „${kurz(t.value.slice(b.start, b.ende), 40)}“`, 'Der Assistent sieht den Entwurf und darf nur die Markierung ändern']
+    : b.modus === 'leer' ? ['✎ Entwurf leer – der Assistent darf ihn schreiben', 'Der Assistent schreibt den Text über dem Zitat']
+    : ['✎ Entwurf – markiere, was der Assistent ändern darf', 'Ohne Markierung liest der Assistent den Entwurf nur'];
+  return el('span', { class: 'pill entwurf-pill' + (b.modus === 'lesen' ? ' leise' : ''), title }, txt);
+}
+let kontextUhr = 0;
+const kiKontextBald = () => { cancelAnimationFrame(kontextUhr); kontextUhr = requestAnimationFrame(kiKontext); };
+const istEntwurfFeld = x => x?.matches?.('#antwort-text, #schreiben textarea[name="body"]');
+document.addEventListener('focusin', e => { if (istEntwurfFeld(e.target)) { entwurfFeld = e.target; kiKontextBald(); } });
+for (const typ of ['select', 'input', 'keyup', 'pointerup']) document.addEventListener(typ, e => { if (e.target === entwurfFeld) kiKontextBald(); });
+document.addEventListener('selectionchange', () => { if (document.activeElement === entwurfFeld) kiKontextBald(); });
+// Block ```entwurf … ``` (auch halb gestreamt) aus der Antwort
+const ENTWURF_BLOCK = /```entwurf[^\n]*\n([\s\S]*?)(?:\n?```|$)/;
+const ohneEntwurf = t => { const i = t.search(/```entwurf/); return i < 0 ? t : t.slice(0, i).trimEnd(); };
+function entwurfBlock(t) { const m = t.match(ENTWURF_BLOCK); return m ? m[1].replace(/\s+$/, '') : null; }
+// Ersatz nur in den gemerkten Bereich; nur wenn dieser Bereich (und alles davor) noch so ist wie beim Fragen
+function entwurfAnwenden(ziel, text, blase) {
+  if (text == null) return;
+  const karte = (inhalt, ...knoepfe) => blase.append(el('div', { class: 'karten' }, el('div', { class: 'karte' + (knoepfe.length ? ' ok' : ' fehler') }, el('span', {}, inhalt), ...knoepfe)));
+  if (!ziel) return karte('Kein Entwurf offen – nichts übernommen.');
+  if (ziel.modus === 'lesen') return karte('Nicht übernommen: Markiere im Entwurf erst den Teil, den der Assistent ändern soll.');
+  const t = ziel.feld, v = t.value;
+  if (!t.isConnected || (t.id === 'antwort-text' && zustand.thread !== ziel.thread) || !v.startsWith(ziel.vorher) || v.slice(ziel.start, ziel.ende) !== ziel.alt)
+    return karte('Nicht übernommen: Der Entwurf wurde inzwischen geändert oder geschlossen.');
+  const setze = (alt, neu) => { t.value = t.value.slice(0, ziel.start) + neu + t.value.slice(ziel.start + alt.length); t.dispatchEvent(new Event('input', { bubbles: true }));
+    if (t.id === 'antwort-text') { $('#antwort').classList.add('offen'); antwortHoehe(); } t.setSelectionRange(ziel.start, ziel.start + neu.length); kiKontextBald(); };
+  setze(ziel.alt, text);
+  const zurueck = el('button', { type: 'button', onclick: () => {
+    if (!t.isConnected || t.value.slice(ziel.start, ziel.start + text.length) !== text) { toast('Der Entwurf wurde inzwischen geändert'); return; }
+    setze(text, ziel.alt); zurueck.remove(); hinweis.textContent = '↶ Zurückgenommen';
+  } }, 'Zurücknehmen');
+  const hinweis = el('span', {}, ziel.modus === 'leer' ? `✎ In den Entwurf geschrieben (${text.length} Zeichen)` : `✎ Markierung ersetzt (${ziel.alt.length} → ${text.length} Zeichen)`);
+  blase.append(el('div', { class: 'karten' }, el('div', { class: 'karte ok' }, hinweis, zurueck)));
+}
+
 function leer() {
-  zustand.thread = null; $('#mail-titel').textContent = 'Keine Mail gewählt'; $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
+  zustand.thread = null; entwurfFeld = null; $('#mail-titel').textContent = 'Keine Mail gewählt'; $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
   $('#mail-scroll').replaceChildren($('#platzhalter') || el('div', { class: 'platzhalter' }, 'Links eine Unterhaltung wählen.'));
 }
 $('#neu').addEventListener('click', () => schreiben(null));
@@ -1572,7 +1729,9 @@ $('#kat-wahl').addEventListener('change', async e => {
 function kiKontext() {
   const k = $('#ki-kontext');
   const m = zustand.msgs[0];
-  k.replaceChildren(m ? el('span', { class: 'pill', title: 'Der Assistent bezieht sich auf diese Unterhaltung' }, '✉ ' + (m.subject || '(kein Betreff)')) : 'Kein Kontext');
+  const ew = entwurfPill(), mail = m && zustand.thread ? el('span', { class: 'pill', title: 'Der Assistent bezieht sich auf diese Unterhaltung' }, '✉ ' + (m.subject || '(kein Betreff)')) : null;
+  k.replaceChildren(...[mail, ew].filter(Boolean));
+  if (!mail && !ew) k.textContent = 'Kein Kontext';
 }
 function zeigeKi(node) { const v = $('#ki-verlauf'); v.append(node); v.parentElement.scrollTop = v.parentElement.scrollHeight; return node; }
 function blase(art, text) { return zeigeKi(el('div', { class: 'blase ' + art }, text)); }
@@ -1713,20 +1872,20 @@ const mdText = (blase, text) => {
   blase.classList.add('md');
 };
 const cmSitzung = new Map();   // case|thread → letzte Sitzung (nur Anzeige; der Server merkt sich die Zuordnung)
-async function codemanFrage(c, text) {
+async function codemanFrage(c, text, ew = null) {
   blase('ich', text);
   const b = blase('ki', `… ${c} startet`); chatLaeuft = true;
   const t0 = Date.now(), uhr = setInterval(() => { if (b.firstChild?.nodeType === 3 && b.firstChild.textContent.startsWith('…')) b.firstChild.textContent = `… ${c} arbeitet ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
   try {
     const m = zustand.thread && !zustand.schreiben ? letzteMail() : null;
-    const r = await post('/casa/api/codeman/frage', { case: c, text, thread: m ? zustand.thread : null, betreff: m?.subject || '' });
+    const r = await post('/casa/api/codeman/frage', { case: c, text, thread: m ? zustand.thread : null, betreff: m?.subject || '', entwurf: ew?.daten });
     cmSitzung.set(c + '|' + (zustand.thread || ''), r.sitzung);
     b.append(el('a', { class: 'cm-link', href: r.link, target: '_blank', rel: 'noopener' }, 'in Codeman öffnen ↗'));
     for (;;) {
       await new Promise(ok => setTimeout(ok, 2500));
       if (Date.now() - t0 > 30 * 60e3) { b.firstChild.textContent = 'Noch keine Antwort nach 30 min – in Codeman nachsehen.'; break; }
       const st = await api(`/casa/api/codeman/status?sitzung=${encodeURIComponent(r.sitzung)}&gesendet=${r.gesendet}`);
-      if (st.stand === 'fertig') { mdText(b, st.antwort); break; }
+      if (st.stand === 'fertig') { mdText(b, ohneEntwurf(st.antwort) || '✎'); entwurfAnwenden(ew, entwurfBlock(st.antwort), b); break; }
       if (st.stand === 'weg') { b.firstChild.textContent = 'Der Agent wurde beendet.'; break; }
     }
   } catch (e) { b.firstChild.textContent = 'Fehler: ' + e.message; }
@@ -1740,19 +1899,20 @@ async function kiFrage(text) {
   text = text.trim(); if (!text || chatLaeuft) return;
   const m = text.match(/^regel\s*:\s*(.*)$/is);
   if (m) { blase('ich', text); return regel(m[1]); }
-  const ziel = $('#ki-ziel').value;
-  if (ziel) return codemanFrage(ziel, text);
+  const ziel = $('#ki-ziel').value, ew = entwurfFuerKi();   // Entwurf + Markierung zum Zeitpunkt der Frage
+  if (ziel) return codemanFrage(ziel, text, ew);
   blase('ich', text); verlauf.push({ role: 'user', content: text });
   const b = blase('ki', '…'); chatLaeuft = true;
   const t0 = Date.now(); const iv = setInterval(() => { if (b.textContent.startsWith('…')) b.textContent = `… ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
   let antwort = '';
   try {
-    const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ thread: zustand.thread, verlauf, aktionen: true }) });
+    const r = await fetch('/casa/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Casa': '1' }, body: JSON.stringify({ thread: zustand.thread, verlauf, aktionen: true, entwurf: ew?.daten }) });
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     const leser = r.body.getReader(), dec = new TextDecoder();
-    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); mdText(b, window.casaAktionen.ohneBlock(antwort) || '…'); b.parentElement.parentElement.scrollTop = 1e9; }
+    for (;;) { const { done, value } = await leser.read(); if (done) break; antwort += dec.decode(value, { stream: true }); mdText(b, ohneEntwurf(window.casaAktionen.ohneBlock(antwort)) || '…'); b.parentElement.parentElement.scrollTop = 1e9; }
     if (!antwort) b.textContent = '(keine Antwort)';
-    else if (!window.casaAktionen.ohneBlock(antwort)) mdText(b, 'Vorschläge:');
+    else if (!ohneEntwurf(window.casaAktionen.ohneBlock(antwort))) mdText(b, entwurfBlock(antwort) != null ? '✎' : 'Vorschläge:');
+    entwurfAnwenden(ew, entwurfBlock(antwort), b);
     verlauf.push({ role: 'assistant', content: antwort });
     // Vorschläge (Aufgabe, Termin, Notiz) nur per Klick: Mails stammen von Fremden, kein „Direkt eintragen“
     await window.casaAktionen.zeigen(b, window.casaAktionen.aus(antwort)); b.parentElement.parentElement.scrollTop = 1e9;
@@ -1800,6 +1960,8 @@ setModus('uebersicht');
 history.replaceState({ ansicht: 'liste' }, '');
 // Start: erste gespeicherte Suche („Wichtig“, aus /casa/api/meta)
 ladeMeta().then(() => suche(zustand.meta?.suchen?.[0]?.query || 'tag:inbox')).then(() => linkOeffnen(new URL(location.href)));
+ladeEntwuerfe();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') ladeEntwuerfe(); });
 </script>
 </body>
 </html>
