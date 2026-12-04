@@ -261,6 +261,8 @@
   .blase .cm-link { display: block; margin-top: 6px; font-size: 12px; color: var(--akzent); }
   .blase.md { white-space: normal; }
   .ki-kontext { flex-wrap: wrap; }
+  .auswahl-marke { position: absolute; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; border-style: solid; border-color: transparent; background: transparent; margin: 0; z-index: 1; }
+  .auswahl-marke mark { color: transparent; background: color-mix(in srgb, var(--akzent) 28%, transparent); border-radius: 2px; }
   .entwurf-pill.leise { color: var(--leise); font-style: italic; }
   .entwurfliste { list-style: none; margin: 0; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
   .entwurf-zeile { display: flex; gap: 8px; align-items: center; }
@@ -1029,7 +1031,7 @@ async function oeffne(tid, push = true) {
 }
 async function oeffneJetzt(tid, push = true) {
   vorschauZu();
-  zustand.thread = tid; zustand.schreiben = null; entwurfFeld = null;
+  zustand.thread = tid; zustand.schreiben = null; entwurfLoslassen();
   if (!schmal.matches && document.body.dataset.modus !== 'lesen') setModus('lesen');
   setCursor(tid);
   for (const b of document.querySelectorAll('.thr')) b.setAttribute('aria-current', b.dataset.thread === tid);
@@ -1179,7 +1181,7 @@ function weiterKopf(m) {
 }
 // art: 'neu' | 'antwort' | 'weiterleiten'
 function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu', schluessel = null) {
-  zustand.schreiben = basis ? basis.notmuch_id : 'neu'; entwurfFeld = null;
+  zustand.schreiben = basis ? basis.notmuch_id : 'neu'; entwurfLoslassen();
   // gespeicherter Entwurf (casa/entwuerfe.py): Antwort/Weiterleiten je Mail, neue Mail mit eigenem Schlüssel
   const sk = schluessel || (basis ? `${art}:${basis.notmuch_id}` : 'neu:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
   const fwd = art === 'weiterleiten';
@@ -1265,7 +1267,7 @@ function schreiben(basis, vorlage = null, art = basis ? 'antwort' : 'neu', schlu
   if (!schmal.matches) setModus('lesen');
   ansicht('mail');
   if (!vorlage) { if (fwd) f.to.focus(); else $('#schreiben textarea').setSelectionRange(0, 0); }
-  kiKontextBald();
+  assistentDazu(); kiKontextBald();
 }
 /* Kontakt-Vorschläge (An/Cc): letztes Stück nach dem Komma → /casa/api/kontakte */
 function kontaktFeld(feld, wert) {
@@ -1408,7 +1410,7 @@ function antwortZeigen() {
   const an = antwortListe(m);
   $('#antwort-an').textContent = 'An ' + an.map(voll).join(', ');
   $('#antwort-text').placeholder = `${name(an[0]) || an[0]} antworten …`;
-  $('#antwort-text').value = entwuerfe.get(zustand.thread) || '';
+  $('#antwort-text').value = entwuerfe.get(zustand.thread) || ''; $('#antwort-text')._sel = null; zeigeMarke($('#antwort-text'));
   absenderOptionen($('#antwort-von'), absenderFuer(m));
   const aus = !sendenAn();
   $('#antwort-senden').disabled = aus || $('#antwort').dataset.sendet != null;
@@ -1524,7 +1526,7 @@ async function entwurfOeffnen(e) {
   schreiben(m, null, e.art);
 }
 function zeigeEntwuerfe() {
-  zustand.thread = null; zustand.schreiben = null; entwurfFeld = null;
+  zustand.thread = null; zustand.schreiben = null; entwurfLoslassen();
   $('#mail-titel').textContent = 'Entwürfe'; $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
   const liste = [...gespeichert.entries()].sort((a, b) => b[1].geaendert - a[1].geaendert);
   $('#mail-scroll').replaceChildren(el('ul', { class: 'liste entwurfliste' }, ...liste.map(([k, e]) =>
@@ -1552,7 +1554,7 @@ function entwurfZiel() {
   return t;
 }
 function entwurfBereich(t) {
-  const s = t.selectionStart, e = t.selectionEnd, v = t.value;
+  const v = t.value, [s, e] = document.activeElement !== t && t._sel && t._sel[1] <= v.length ? t._sel : [t.selectionStart, t.selectionEnd];
   if (e - s > 8000) return { modus: 'lesen', start: s, ende: s, zuLang: true };   // MAX_AUSWAHL in casa/entwuerfe.py
   if (e > s) return { modus: 'auswahl', start: s, ende: e };
   const zitat = t._zitat || '', eigenEnde = zitat && v.endsWith(zitat) ? v.length - zitat.length : v.length;
@@ -1581,9 +1583,41 @@ function entwurfPill() {
 let kontextUhr = 0;
 const kiKontextBald = () => { cancelAnimationFrame(kontextUhr); kontextUhr = requestAnimationFrame(kiKontext); };
 const istEntwurfFeld = x => x?.matches?.('#antwort-text, #schreiben textarea[name="body"]');
-document.addEventListener('focusin', e => { if (istEntwurfFeld(e.target)) { entwurfFeld = e.target; kiKontextBald(); } });
-for (const typ of ['select', 'input', 'keyup', 'pointerup']) document.addEventListener(typ, e => { if (e.target === entwurfFeld) kiKontextBald(); });
-document.addEventListener('selectionchange', () => { if (document.activeElement === entwurfFeld) kiKontextBald(); });
+/* Markierung merken: Beim Klick in den Chat verliert das Feld den Fokus; der Browser zeigt die Markierung dann nicht
+   mehr (iOS setzt sie teils zurück). Gilt deshalb die zuletzt im Feld gesehene Auswahl (t._sel), sichtbar gemacht
+   durch eine Ebene über dem Feld (.auswahl-marke), bis Joe wieder ins Feld klickt. */
+function entwurfLoslassen() { const t = entwurfFeld; entwurfFeld = null; if (t) { t._sel = null; zeigeMarke(t); } }
+function auswahlMerken(t) { if (t === entwurfFeld && document.activeElement === t) t._sel = [t.selectionStart, t.selectionEnd]; }
+const MARKE_STIL = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'wordSpacing', 'textIndent', 'tabSize', 'boxSizing',
+  'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'textAlign'];
+function zeigeMarke(t) {
+  const sel = t._sel, v = t.value;
+  const zeigen = sel && sel[1] > sel[0] && sel[1] <= v.length && document.activeElement !== t && t.isConnected && t.getClientRects().length;
+  if (!zeigen) { t._marke?.remove(); t._marke = null; return; }
+  const box = t.form || t.parentElement;
+  if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
+  let m = t._marke;
+  if (!m || !m.isConnected) { m = t._marke = el('div', { class: 'auswahl-marke', 'aria-hidden': 'true' }); box.append(m); }
+  const cs = getComputedStyle(t), r = t.getBoundingClientRect(), b = box.getBoundingClientRect();
+  for (const k of MARKE_STIL) m.style[k] = cs[k];
+  const rand = parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+  m.style.paddingRight = (parseFloat(cs.paddingRight) + Math.max(0, t.offsetWidth - t.clientWidth - rand)) + 'px';   // Scrollbalken
+  Object.assign(m.style, { left: (r.left - b.left - box.clientLeft + box.scrollLeft) + 'px', top: (r.top - b.top - box.clientTop + box.scrollTop) + 'px', width: r.width + 'px', height: r.height + 'px' });
+  m.replaceChildren(document.createTextNode(v.slice(0, sel[0])), el('mark', {}, v.slice(sel[0], sel[1])), document.createTextNode(v.slice(sel[1]) + '\n'));
+  m.scrollTop = t.scrollTop;
+}
+document.addEventListener('focusin', e => {
+  if (!istEntwurfFeld(e.target)) return;
+  if (entwurfFeld && entwurfFeld !== e.target) entwurfLoslassen();
+  entwurfFeld = e.target; auswahlMerken(e.target); zeigeMarke(e.target); kiKontextBald(); assistentDazu();
+});
+document.addEventListener('focusout', e => { if (e.target === entwurfFeld) setTimeout(() => { zeigeMarke(e.target); kiKontextBald(); }, 0); });
+for (const typ of ['select', 'input', 'keyup', 'pointerup']) document.addEventListener(typ, e => { if (e.target === entwurfFeld) { auswahlMerken(e.target); kiKontextBald(); } });
+document.addEventListener('selectionchange', () => { if (document.activeElement === entwurfFeld) { auswahlMerken(entwurfFeld); kiKontextBald(); } });
+document.addEventListener('scroll', e => { if (e.target === entwurfFeld && entwurfFeld._marke) entwurfFeld._marke.scrollTop = entwurfFeld.scrollTop; }, true);
+addEventListener('resize', () => { if (entwurfFeld) zeigeMarke(entwurfFeld); });
+// Beim Schreiben gehört der Assistent dazu: breit aufklappen (ohne den gemerkten Klapp-Zustand zu ändern)
+function assistentDazu() { if (breit.matches && document.body.classList.contains('ki-ein')) document.body.classList.remove('ki-ein'); }
 // Block ```entwurf … ``` (auch halb gestreamt) aus der Antwort
 const ENTWURF_BLOCK = /```entwurf[^\n]*\n([\s\S]*?)(?:\n?```|$)/;
 const ohneEntwurf = t => { const i = t.search(/```entwurf/); return i < 0 ? t : t.slice(0, i).trimEnd(); };
@@ -1598,7 +1632,7 @@ function entwurfAnwenden(ziel, text, blase) {
   if (!t.isConnected || (t.id === 'antwort-text' && zustand.thread !== ziel.thread) || !v.startsWith(ziel.vorher) || v.slice(ziel.start, ziel.ende) !== ziel.alt)
     return karte('Nicht übernommen: Der Entwurf wurde inzwischen geändert oder geschlossen.');
   const setze = (alt, neu) => { t.value = t.value.slice(0, ziel.start) + neu + t.value.slice(ziel.start + alt.length); t.dispatchEvent(new Event('input', { bubbles: true }));
-    if (t.id === 'antwort-text') { $('#antwort').classList.add('offen'); antwortHoehe(); } t.setSelectionRange(ziel.start, ziel.start + neu.length); kiKontextBald(); };
+    if (t.id === 'antwort-text') { $('#antwort').classList.add('offen'); antwortHoehe(); } t.setSelectionRange(ziel.start, ziel.start + neu.length); t._sel = [ziel.start, ziel.start + neu.length]; zeigeMarke(t); kiKontextBald(); };
   setze(ziel.alt, text);
   const zurueck = el('button', { type: 'button', onclick: () => {
     if (!t.isConnected || t.value.slice(ziel.start, ziel.start + text.length) !== text) { toast('Der Entwurf wurde inzwischen geändert'); return; }
@@ -1609,7 +1643,7 @@ function entwurfAnwenden(ziel, text, blase) {
 }
 
 function leer() {
-  zustand.thread = null; entwurfFeld = null; $('#mail-titel').textContent = 'Keine Mail gewählt'; $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
+  zustand.thread = null; entwurfLoslassen(); $('#mail-titel').textContent = 'Keine Mail gewählt'; $('#mail-aktionen').hidden = true; $('#antwort').hidden = true;
   $('#mail-scroll').replaceChildren($('#platzhalter') || el('div', { class: 'platzhalter' }, 'Links eine Unterhaltung wählen.'));
 }
 $('#neu').addEventListener('click', () => schreiben(null));
