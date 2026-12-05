@@ -203,6 +203,21 @@ def frage(case: str, schluessel: str, text: str, kontext: str = "", quelle: str 
     return {"sitzung": sid, "link": link(sid), "gesendet": gesendet, "neu": neu}
 
 
+def neu(case: str, schluessel: str) -> Dict[str, Any]:
+    """Die Sitzung dieses Kontexts loskopeln: die nächste Frage startet einen frischen Agenten.
+    Die alte Sitzung läuft in Codeman weiter und wird hier NICHT gelöscht (ein Klick zerstört
+    nichts). → {gelöst, sitzung?}"""
+    if case not in cases():
+        raise regeln.RegelFehler("unbekannter Codeman-Case")
+    alle = regeln._lies(SITZUNGEN, {})
+    key = f"{case}|{schluessel[:200]}"
+    if key not in alle:
+        return {"gelöst": False}
+    alt = alle.pop(key)
+    regeln._schreib(SITZUNGEN, dict(alle))
+    return {"gelöst": True, "sitzung": alt.get("id")}
+
+
 PI_SESS = Path.home() / ".pi" / "agent" / "sessions"     # Pis eigene Transkripte (jsonl je Sitzung)
 
 

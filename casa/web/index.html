@@ -277,6 +277,8 @@
   #ki-ziel { flex: none; max-width: 150px; font-size: 13px; padding: 4px 6px; border: 1px solid var(--linie); border-radius: 8px; background: var(--karte); color: var(--text); }
   #ki-ziel.codeman { border-color: var(--akzent); color: var(--akzent); }
   body:has(#ki-ziel.codeman) #ki-modell { display: none; }
+  #ki-neu { display: none; }
+  body:has(#ki-ziel.codeman) #ki-neu { display: inline-block; }
   .blase .cm-link { display: block; margin-top: 6px; font-size: 12px; color: var(--akzent); }
   .blase.md { white-space: normal; }
   .ki-kontext { flex-wrap: wrap; }
@@ -491,6 +493,7 @@
     <div class="kopf">
       <h2>✦ Assistent <span class="ki-modell" id="ki-modell">lokal</span></h2>
       <select id="ki-ziel" aria-label="Wer antwortet" title="Lokales Modell oder ein Codeman-Agent (Case)"><option value="">lokal</option></select>
+      <button class="knopf" type="button" id="ki-neu" title="Die Sitzung des Agenten neu starten: die nächste Frage beginnt mit einem frischen Agenten" aria-label="Agent-Sitzung neu starten">↻</button>
       <button class="knopf nur-breit" type="button" id="ki-klapp" title="Assistent einklappen" aria-label="Assistent einklappen">⇥</button>
       <button class="knopf nur-schmal-mittel" type="button" id="ki-zu" aria-label="Assistent schließen">✕</button>
     </div>
@@ -577,6 +580,16 @@ for (const b of document.querySelectorAll('[data-ansicht]')) if (b.tagName === '
 function kiSchublade(auf) { document.body.classList.toggle('ki-offen', auf); if (auf) setTimeout(() => $('#ki-text').focus(), 50); }
 $('#ki-auf').addEventListener('click', () => kiSchublade(!document.body.classList.contains('ki-offen')));
 $('#ki-zu').addEventListener('click', () => kiSchublade(false));
+// Sitzung des Agenten neu starten: Zuordnung verwerfen, nächste Frage startet frisch (wie in der Seitenleiste)
+$('#ki-neu').addEventListener('click', async () => {
+  const c = $('#ki-ziel').value; if (!c || chatLaeuft) return;
+  const m = zustand.thread && !zustand.schreiben ? zustand.thread : null;
+  try {
+    const r = await post('/casa/api/codeman/neu', { case: c, thread: m });
+    kiSys(r.gelöst ? 'Sitzung losgekoppelt — die nächste Frage startet einen frischen Agenten. Die alte läuft in Codeman weiter.'
+                   : 'Für diese Unterhaltung lief noch keine Agent-Sitzung.');
+  } catch (e) { kiSys('Fehler: ' + e.message); }
+});
 const vollLesen = () => !schmal.matches && document.body.dataset.modus === 'lesen';   // Liste ausgeblendet
 // Lesen: Klick auf den freien Hintergrund neben dem Thread → zurück zur Übersicht.
 // Nur wenn auch das Drücken dort begann: Ziehen aus dem Text-/Antwortfeld nach draußen meldet sonst einen Klick auf #app (gemeinsamer Vorfahr)

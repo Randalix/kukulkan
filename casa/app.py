@@ -508,6 +508,21 @@ def create_app():
                                      name=f"{name or 'Assistent'}"[:60],
                                      entwurf=entwuerfe.anweisung(d.get("entwurf")) + stil.block(d.get("entwurf"))))
 
+    @app.route("/casa/api/codeman/neu", methods=["POST"])
+    def codeman_neu():
+        """Sitzung loskopeln, damit die nächste Frage einen frischen Agenten startet."""
+        d = request.get_json() or {}
+        case = d.get("case")
+        if not isinstance(case, str):
+            abort(400)
+        tid = d.get("thread")
+        if isinstance(tid, str) and tid.isalnum():          # Mail-App: Sitzung der offenen Unterhaltung
+            schluessel = "thread:" + tid
+        else:                                               # Seitenleiste: Sitzung dieser Seite
+            app_name = str(d.get("app") or "einer App")[:60]
+            schluessel = "seite:" + str(d.get("schluessel") or app_name)[:200]
+        return jsonify(codeman.neu(case, schluessel))
+
     @app.route("/casa/api/codeman/status")
     def codeman_status():
         try:

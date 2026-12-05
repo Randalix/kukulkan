@@ -165,6 +165,19 @@ st = codeman.status(r4["sitzung"], r4["gesendet"])
 ok(st["stand"] == "fertig" and "qwen4-35b-a3b" in st["antwort"], f"ohne jsonl: Footer als Notlösung ({st['antwort'][:40]!r}…)")
 shutil.move(str(tmp / "pi-wechselfall"), str(pfad4))
 
+print("Sitzung neu starten")
+starts_vor = len(zustand["starts"])
+vor = codeman.neu("Shopping", "thread:abc")
+ok(vor["gelöst"] and vor["sitzung"] == r4["sitzung"], f"Zuordnung losgekoppelt ({vor})")
+ok("thread:abc" not in regeln._lies(codeman.SITZUNGEN, {}), "Eintrag aus codeman-sitzungen.json entfernt")
+ok(len(zustand["starts"]) == starts_vor, "„neu“ startet und löscht nichts selbst")
+r6 = codeman.frage("Shopping", "thread:abc", "Nochmal von vorn?", mail)
+ok(r6["neu"] and r6["sitzung"] not in (r["sitzung"], r3["sitzung"], r4["sitzung"]), "danach: frischer Worker")
+ok(codeman.neu("Shopping", "thread:nie-gesehen") == {"gelöst": False}, "ohne Zuordnung: nichts zu tun")
+try: codeman.neu("Unbekannt", "x"); ok(False, "unbekannter Case")
+except regeln.RegelFehler: ok(True, "unbekannter Case abgelehnt")
+
+codeman._cases_cache["zeit"] = 0
 print("Fallback: CASA_CODEMAN_MODE=claude wie früher")
 os.environ["CASA_CODEMAN_MODE"] = "claude"; os.environ["CASA_CODEMAN_MODELL"] = "sonnet-x"
 import importlib; importlib.reload(codeman)

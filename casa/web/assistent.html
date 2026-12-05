@@ -42,6 +42,7 @@
 <div class="kopf">
   <h1>✦ Assistent <small id="modell">lokal</small></h1>
   <select id="ziel" aria-label="Wer antwortet" title="Lokales Modell oder ein Codeman-Agent (Case)"><option value="">lokal</option></select>
+  <button class="ic" id="cmneu" type="button" aria-label="Agent-Sitzung neu starten" title="Die Sitzung des Agenten neu starten: die nächste Frage beginnt mit einem frischen Agenten" hidden>↻</button>
   <button class="ic" id="zu" type="button" aria-label="Assistent schließen" title="Schließen">✕</button>
 </div>
 <div id="kontext">Kein Seitenkontext</div>
@@ -103,13 +104,13 @@ async function themaWaehlen() {
   await casesLaden();
   const c = themen[seite.app];
   if (!c || selbstGewaehlt || $('#ziel').value === c) return;
-  $('#ziel').value = c; $('#ziel').classList.add('codeman'); $('#modell').hidden = true; $('#direkt').hidden = true;
+  $('#ziel').value = c; $('#ziel').classList.add('codeman'); $('#modell').hidden = true; $('#direkt').hidden = true; $('#cmneu').hidden = false;
   blase('sys', `Hier antwortet der Themen-Agent „${c}“ (Codeman). Er darf die Dateien seines Themas ändern, z. B. ein Rezept anpassen. Oben auf „lokal“ umstellen, wenn die Seite das Haus nicht verlassen soll.`);
 }
 $('#ziel').addEventListener('pointerdown', casesLaden); $('#ziel').addEventListener('focus', casesLaden);
 $('#ziel').addEventListener('change', e => {
   selbstGewaehlt = true;
-  const c = e.target.value; e.target.classList.toggle('codeman', !!c); $('#modell').hidden = !!c; $('#direkt').hidden = !!c;
+  const c = e.target.value; e.target.classList.toggle('codeman', !!c); $('#modell').hidden = !!c; $('#direkt').hidden = !!c; $('#cmneu').hidden = !c;
   blase('sys', c ? `Ab jetzt antwortet der Codeman-Agent „${c}“. Er bekommt diese Seite als Daten und arbeitet auf Albus mit deinen Rechten.` : 'Ab jetzt antwortet wieder das lokale Modell.');
 });
 api('/casa/api/meta').then(m => { $('#modell').textContent = 'lokal · ' + (m.modell || '').replace(/-dense$/, ''); }).catch(() => { });
@@ -163,6 +164,15 @@ async function codeman(c, text) {
   } catch (e) { b.firstChild.textContent = 'Fehler: ' + e.message; }
   finally { clearInterval(iv); $('#verlauf').scrollTop = 1e9; }
 }
+// Sitzung neu starten: Zuordnung verwerfen, die nächste Frage startet einen frischen Agenten
+$('#cmneu').addEventListener('click', async () => {
+  const c = $('#ziel').value; if (!c || laeuft) return;
+  try {
+    const r = await post('/casa/api/codeman/neu', { case: c, app: seite?.app || 'Assistent', schluessel: (seite?.app || '') + '|' + (seite?.url || '') });
+    blase('sys', r.gelöst ? `Sitzung losgekoppelt — die nächste Frage startet einen frischen Agenten.${r.sitzung ? ` Die alte läuft in Codeman weiter (${String(r.sitzung).slice(0, 8)}…).` : ''}`
+                          : 'Für diese Seite lief noch keine Agent-Sitzung.');
+  } catch (e) { blase('sys', 'Fehler: ' + e.message); }
+});
 $('#form').addEventListener('submit', async e => {
   e.preventDefault(); const t = $('#text'), text = t.value.trim(); if (!text || laeuft) return;
   t.value = ''; t.style.height = ''; laeuft = true; blase('ich', text);
