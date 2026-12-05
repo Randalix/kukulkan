@@ -331,12 +331,27 @@ def uebersicht(con: sqlite3.Connection, laeuft: bool = False) -> Dict[str, Any]:
                         (s["order_id"],)).fetchone()
         # ETA „heute“ altert: nur zeigen, wenn die ETA-Mail von heute ist.
         eta = s["eta"]
-        if eta and not (s["eta_zet"] and time.strftime("%Y-%m-%d", time.localtime(s["eta_zet"])) == heute):
+        eta_von_heute = bool(s["eta_zet"]) and time.strftime("%Y-%m-%d", time.localtime(s["eta_zet"])) == heute
+        if eta and not eta_von_heute:
             eta = None
+        status, status_text = s["status"], STATUS_TEXT.get(s["status"], s["status"])
+        if status == "zustellung-verkuendet":
+            # „Kommt heute“ darf nur stehen, solange die Zustell-Ankündigung für heute gilt (Joe 05.12.:
+            # gestrige „kommt heute“-Mail hielt das Paket dauerhaft für unterwegs, obwohl es schon da war).
+            # ETA in der Zukunft → Datum nennen; ETA/Ankündigung älter → zurück auf „Unterwegs“,
+            # bis eine Zustell-Mail kommt.
+            try:
+                eta_tag = time.strftime("%Y-%m-%d", time.strptime(s["eta"], "%d.%m.%Y")) if s["eta"] else None
+            except ValueError:
+                eta_tag = None
+            if eta_tag and eta_tag > heute:
+                status_text = f"Kommt am {s['eta']}"
+            elif (eta_tag or time.strftime("%Y-%m-%d", time.localtime(s["status_zet"] or 0))) < heute:
+                status, status_text, eta = "unterwegs", STATUS_TEXT["unterwegs"], None
         return {"sendungsnummer": s["sendungsnummer"], "order_id": s["order_id"],
                 "hersteller": o["hersteller"], "shop": o["shop"],
                 "artikel": s["artikel"] or o["artikel"], "bestellnr": o["bestellnr"],
-                "status": s["status"], "status_text": STATUS_TEXT.get(s["status"], s["status"]),
+                "status": status, "status_text": status_text,
                 "eta": eta, "zeit": s["status_zet"],
                 "mails": [z["thread"] for z in con.execute(
                     "SELECT DISTINCT thread FROM events WHERE sendung_id=? AND thread IS NOT NULL "

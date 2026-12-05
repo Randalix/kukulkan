@@ -53,7 +53,9 @@
   #pakete-leiste .pak-kopf { display: flex; align-items: center; gap: 10px; padding: 6px 12px; min-width: 0; }
   #pakete-leiste .pak-toggle { display: flex; align-items: center; gap: 6px; flex: none; background: none; border: 0; padding: 2px 0; font-weight: 600; white-space: nowrap; }
   #pakete-leiste .pak-vorschau { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
-  .pak-z { display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 300px; border: 1px solid var(--linie); border-radius: 999px; padding: 2px 9px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pak-z { display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 300px; border: 1px solid var(--linie); border-radius: 999px; padding: 2px 9px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; }
+  .pak-z:hover { background: var(--rand); }
+  .pak-z .zeig { font-size: 12px; color: var(--leise); }
   .pak-ph { flex: none; font-size: 11px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; color: var(--leise); }
   .pak-ph.live { color: var(--akzent); }
   #pakete-leiste .pak-auf { border-top: 1px solid var(--linie); padding: 4px 0 6px; max-height: 45vh; overflow: auto; }
@@ -62,6 +64,7 @@
   #pakete-leiste .pak-zeile .wer { flex: none; max-width: 40%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #pakete-leiste .pak-zeile .was { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--leise); }
   #pakete-leiste .pak-zeile .wann { flex: none; font-size: 12px; color: var(--leise); white-space: nowrap; }
+  #pakete-leiste .pak-zeile .zeig { flex: none; font-size: 12px; color: var(--leise); }
   #pakete-leiste .pak-gruppe { padding: 8px 12px 2px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--leise); }
   body.auswahl #pakete-leiste { display: none !important; }
   #filter .chip { font-size: 14px; padding: 5px 12px; }
@@ -1783,19 +1786,20 @@ function paketeKlapp() {
 function paketeZeichne(d) {
   const leiste = $('#pakete-leiste'), aktiv = d.aktive || [];
   if (!d.laeuft && !aktiv.length && !paketeAuf) { leiste.hidden = true; leiste.replaceChildren(); return; }
-  const zeile = s => el('button', { class: 'pak-zeile', type: 'button', title: 'Quellmail öffnen', onclick: () => s.mails?.length && oeffne(s.mails[0]) },
+  const zeigeMail = s => { if (s.mails?.length) oeffne(s.mails[0]); };
+  const zeile = s => el('button', { class: 'pak-zeile', type: 'button', title: 'Quellmail öffnen', onclick: () => zeigeMail(s) },
     el('span', { class: 'pak-ph' + (s.status === 'zugestellt' ? '' : ' live') }, s.status_text),
     el('span', { class: 'wer' }, s.shop || s.hersteller),
     el('span', { class: 'was' }, s.artikel || s.bestellnr || s.sendungsnummer || ''),
-    el('span', { class: 'wann' }, s.eta || ''));
+    el('span', { class: 'wann' }, s.eta || ''), el('span', { class: 'zeig' }, '↗'));
   leiste.hidden = false;
   leiste.replaceChildren(
     el('div', { class: 'pak-kopf' },
       el('button', { class: 'pak-toggle', type: 'button', 'aria-expanded': String(paketeAuf), 'aria-controls': 'pakete-auf', onclick: paketeKlapp },
         '📦', el('b', {}, paketeLauf && !aktiv.length ? 'Pakete werden erstellt …' : `${aktiv.length} unterwegs`), paketeAuf ? '▴' : '▾'),
       !paketeAuf && aktiv.length ? el('div', { class: 'pak-vorschau' },
-        ...aktiv.slice(0, 5).map(s => el('span', { class: 'pak-z', title: s.artikel || '' },
-          el('span', { class: 'pak-ph live' }, s.status_text), `${s.shop || s.hersteller}${s.artikel ? ' — ' + s.artikel : ''}`))) : null),
+        ...aktiv.slice(0, 5).map(s => el('button', { class: 'pak-z', type: 'button', title: s.artikel ? `${s.artikel} — Quellmail öffnen` : 'Quellmail öffnen', onclick: () => zeigeMail(s) },
+          el('span', { class: 'pak-ph live' }, s.status_text), `${s.shop || s.hersteller}${s.artikel ? ' — ' + s.artikel : ''}`, el('span', { class: 'zeig' }, '↗')))) : null),
     paketeAuf ? el('div', { class: 'pak-auf', id: 'pakete-auf' },
       ...aktiv.map(zeile),
       (d.zugestellt || []).length ? el('div', { class: 'pak-gruppe' }, `Zugestellt (${d.zugestellt.length})`) : null,

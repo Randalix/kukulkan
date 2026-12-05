@@ -154,6 +154,26 @@ heute_eta = [a for a in u["aktive"] if a["sendungsnummer"] == "149990000000001"]
 ok(heute_eta["eta"] is not None, "ETA von heutiger Mail wird gezeigt")
 ok(heute_eta["mails"], "Quellmail-Traids in der Übersicht verlinkt")
 
+# ---- „Kommt heute“ altert (Joe 05.12.: gestrige Zustell-Ankündigung blieb hängen) ----
+con.execute("INSERT OR REPLACE INTO orders (id, hersteller, status) VALUES (90, 'dhl', 'zustellung-verkuendet')")
+con.execute("INSERT INTO sendungen (id, sendungsnummer, order_id, hersteller, status, eta, eta_zet) "
+            "VALUES (90, '149990000000090', 90, 'dhl', 'zustellung-verkuendet', '04.12.2026', ?)",
+            (time.time() - 86400,))
+gestern = [a for a in pakete.uebersicht(con)["aktive"] if a["sendungsnummer"] == "149990000000090"][0]
+ok(gestern["status_text"] == "Unterwegs" and gestern["eta"] is None,
+   "Gestrige „Kommt heute“-Ankündigung altert auf „Unterwegs“ zurück")
+con.execute("UPDATE sendungen SET eta=?, eta_zet=? WHERE id=90",
+            (time.strftime("%d.%m.%Y", time.localtime(time.time() + 86400)), time.time()))
+morgen = [a for a in pakete.uebersicht(con)["aktive"] if a["sendungsnummer"] == "149990000000090"][0]
+ok(morgen["status_text"] == f"Kommt am {time.strftime('%d.%m.%Y', time.localtime(time.time() + 86400))}",
+   "Heutige Ankündigung mit Zukunfts-Datum nennt das Datum")
+# Ohne ETA (z. B. „kommt heute“ ohne Datum im Text): die Ankündigungszeit entscheidet (niceshops-Fall, Joe 05.12.)
+con.execute("INSERT OR REPLACE INTO orders (id, hersteller, status) VALUES (91, 'dhl', 'zustellung-verkuendet')")
+con.execute("INSERT INTO sendungen (id, sendungsnummer, order_id, hersteller, status, status_zet) "
+            "VALUES (91, '149990000000091', 91, 'dhl', 'zustellung-verkuendet', ?)", (time.time() - 86400,))
+ohne_eta = [a for a in pakete.uebersicht(con)["aktive"] if a["sendungsnummer"] == "149990000000091"][0]
+ok(ohne_eta["status_text"] == "Unterwegs", "Gestrige Ankündigung ohne ETA altert auf „Unterwegs“ zurück")
+
 # ---- anzahl_neu / gesehen ----
 ok(u["anzahl_neu"] > 0, "anzahl_neu zählt Events seit letztem Sehen")
 pakete.gesehen_setzen(con)

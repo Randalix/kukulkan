@@ -1159,6 +1159,15 @@ try:
         ok('SPAX Schrauben' in p.locator('#pakete-auf').inner_text(), 'Ausgeklappt: aktive Sendung mit Artikel')
         auf = p.locator('#pakete-auf').inner_text()
         ok('ZUGESTELLT (1)' in auf and 'Andere Sendung' in auf, 'Ausgeklappt: Abschnitt „Zugestellt“ mit der Lieferung')
+        p.click('#pakete-leiste .pak-toggle'); p.wait_for_selector('#pakete-leiste .pak-vorschau')   # wieder zuklappen
+        p.locator('#pakete-leiste .pak-z').click()
+        try:
+            p.wait_for_function("document.querySelector('#mail-titel')?.textContent.includes('Extern HTML')", timeout=8000)
+            chip_oeffnet = True
+        except Exception:
+            chip_oeffnet = False
+        ok(chip_oeffnet, 'Klick auf den Vorschau-Chip öffnet die Quellmail')
+        p.click('#pakete-leiste .pak-toggle'); p.wait_for_selector('#pakete-auf')
         p.locator('#pakete-auf .pak-zeile').first.click()
         p.wait_for_selector('#mail', state='visible')
         try:
