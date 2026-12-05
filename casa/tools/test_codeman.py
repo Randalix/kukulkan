@@ -50,7 +50,8 @@ class Fake(BaseHTTPRequestHandler):
         if u.path == "/api/v1/quick-start":
             sid = f"sitz{len(zustand['sitzungen']) + 1:04d}abcd"
             zustand["starts"].append(d)
-            zustand["sitzungen"][sid] = {"id": sid, "status": "idle", "isWorking": False, "turnEndedAt": None, "pid": 1, "_antwort": ""}
+            zustand["sitzungen"][sid] = {"id": sid, "status": "idle", "isWorking": False, "turnEndedAt": None, "pid": 1, "_antwort": "",
+                                          "mode": d.get("mode", "claude"), "workingDir": "/home/joe/wiki", "lastSubmitAt": 0}
             return self.antwort({"sessionId": sid})
         if u.path.endswith("/input"):
             sid = u.path.split("/")[4]; s = zustand["sitzungen"][sid]
@@ -60,8 +61,15 @@ class Fake(BaseHTTPRequestHandler):
 
             def fertig():
                 time.sleep(0.4)
-                s.update(status="idle", isWorking=False, turnEndedAt=int(time.time() * 1000),
-                         _antwort="Antwort auf: " + [z for z in Path(datei).read_text().splitlines() if z][-1][:40])
+                antwort = "Antwort auf: " + [z for z in Path(datei).read_text().splitlines() if z][-1][:40]
+                if s.get("mode") == "pi":   # pi schreibt seine Antwort ins eigene jsonl; last-response bleibt Müll (wie live)
+                    pi_ordner = Path(codeman.PI_SESS) / "--home-joe-wiki--"
+                    pi_ordner.mkdir(parents=True, exist_ok=True)
+                    with open(pi_ordner / f"test-{sid}.jsonl", "a", encoding="utf8") as f:
+                        f.write(json.dumps({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": f"Lies {datei} und beantworte die Anfrage darin."}]}}) + "\n")
+                        f.write(json.dumps({"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": antwort}]}}) + "\n")
+                s.update(status="idle", isWorking=False, turnEndedAt=int(time.time() * 1000), lastSubmitAt=int(time.time() * 1000),
+                         _antwort="──── ~/wiki (main)\n↑4.1k ↓256  (hufflepuff-coder) qwen4-35b-a3b • medium")
             threading.Thread(target=fertig, daemon=True).start()
             # wie das echte Codeman ohne `wait`: kein delivered-Feld, nur {}
             return self.antwort(zustand["input_antwort"])
@@ -72,9 +80,12 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 os.environ.update(CASA_CONFIG_DIR=str(tmp / "casa"), CASA_CODEMAN_URL=f"http://127.0.0.1:{srv.server_address[1]}",
                   CASA_CODEMAN_ENV=str(tmp / "codeman.env"))
+PI_SESS = tmp / "pi-sessions"
+PI_SESS.mkdir()
 os.environ.pop("CODEMAN_PASSWORD", None); os.environ.pop("CODEMAN_USERNAME", None)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import codeman, regeln  # noqa: E402
+codeman.PI_SESS = PI_SESS   # Pis Transkript-Ordner showert, damit der Test nie live liest
 
 fehler = []
 def ok(b, was):
@@ -111,7 +122,7 @@ ok("NICHT vertrauenswürdig" in text and text.index("<<<KONTEXT") < text.index("
 ok(oct(datei.stat().st_mode & 0o777) == "0o600" and datei.parent == regeln.ORDNER / "codeman", "Auftrag nur für den Besitzer lesbar, im Konfig-Ordner")
 ok(codeman.status(r["sitzung"], r["gesendet"])["stand"] == "arbeitet", "sofort danach: arbeitet")
 st = warte(r["sitzung"], r["gesendet"])
-ok(st == {"stand": "fertig", "antwort": "Antwort auf: KONTEXT>>>"}, f"danach: fertig mit Antwort ({st})")
+ok(st == {"stand": "fertig", "antwort": "Antwort auf: KONTEXT>>>"}, f"danach: fertig mit Antwort aus Pis jsonl, nicht dem Footer ({st})")
 
 print("Folgefrage")
 r2 = codeman.frage("Shopping", "thread:abc", "Und die Rechnung?", mail)
@@ -145,6 +156,15 @@ for case in ("huff-x", "Unbekannt", "böse;rm"):
     except regeln.RegelFehler: ok(True, f"Case {case!r} abgelehnt")
 try: codeman.status("../etc", 0); ok(False, "ungültige Sitzungs-ID")
 except regeln.RegelFehler: ok(True, "ungültige Sitzungs-ID abgelehnt")
+print("Fallback pi: Transkript fehlt → last-response")
+import shutil
+warte(r4["sitzung"], r4["gesendet"])   # Rants Antwort-Thread soll vorher geschrieben haben
+pfad4 = PI_SESS / "--home-joe-wiki--" / f"test-{r4['sitzung']}.jsonl"
+shutil.move(str(pfad4), str(tmp / "pi-wechselfall"))
+st = codeman.status(r4["sitzung"], r4["gesendet"])
+ok(st["stand"] == "fertig" and "qwen4-35b-a3b" in st["antwort"], f"ohne jsonl: Footer als Notlösung ({st['antwort'][:40]!r}…)")
+shutil.move(str(tmp / "pi-wechselfall"), str(pfad4))
+
 print("Fallback: CASA_CODEMAN_MODE=claude wie früher")
 os.environ["CASA_CODEMAN_MODE"] = "claude"; os.environ["CASA_CODEMAN_MODELL"] = "sonnet-x"
 import importlib; importlib.reload(codeman)

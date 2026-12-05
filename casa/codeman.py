@@ -197,9 +197,67 @@ def frage(case: str, schluessel: str, text: str, kontext: str = "", quelle: str 
               "clientId": "casa-mail", "seq": gesendet}, timeout=30) or {}
     if not isinstance(r, dict) or r.get("dropped") or (r.get("delivered") is False and not r.get("duplicate")):
         raise CodemanFehler("Eingabe kam beim Agenten nicht an")
-    alle[schluessel] = {"id": sid, "case": case, "seit": int(time.time()), "gesendet": gesendet}
+    alle[schluessel] = {"id": sid, "case": case, "seit": int(time.time()), "gesendet": gesendet,
+                        "auftrag": str(pfad)}
     regeln._schreib(SITZUNGEN, dict(list(alle.items())[-200:]))
     return {"sitzung": sid, "link": link(sid), "gesendet": gesendet, "neu": neu}
+
+
+PI_SESS = Path.home() / ".pi" / "agent" / "sessions"     # Pis eigene Transkripte (jsonl je Sitzung)
+
+
+def _pi_transkript(info: Dict[str, Any], auftrag: str = "") -> Optional[Path]:
+    """Die jsonl-Datei dieser pi-Sitzung: Ordner aus dem Arbeitsverzeichnis (pi benennt ihn
+    `--<cwd ohne führenden />`--`, Sonderzeichen → `-`), neueste Datei zuerst. Mehrere Sessions
+    desselben Cases teilen einen Ordner, deshalb wird nach Senden-Zeit UND (wenn bekannt) dem
+    Auftrag Pfad gefiltert — der steht in Pis Nutzernachricht. Fällt der Ordner weg, alle Ordner."""
+    zeit = (info.get("lastSubmitAt") or 0) / 1000.0
+    wd = str(info.get("workingDir") or "").strip("/")
+    ordner = [PI_SESS / f"--{wd.replace(os.sep, '-').replace(':', '-')}--"] if wd else []
+    dateien: List[Path] = []
+    for o in ordner:
+        if o.is_dir():
+            dateien = sorted(o.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+            break
+    if not dateien and PI_SESS.is_dir():
+        dateien = sorted(PI_SESS.glob("*/*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for d in dateien[:10]:
+        try:
+            if d.stat().st_mtime < zeit - 5:
+                continue
+            if auftrag and auftrag not in d.read_text(encoding="utf8", errors="ignore"):
+                continue
+            return d
+        except OSError:
+            continue
+    return None
+
+
+def _pi_lese_antwort(pfad: Path) -> str:
+    """Letzte Assistant-Antwort im Transkript (zurückgesetzt bei jeder Nutzernachricht, also die
+    Antwort auf den letzten Turn). Codemans last-response segmentiert Pis TUI-Puffer nicht sauber
+    (liefert live die Footer-/Spinner-Zeilen), deshalb lesen wir Pis eigenes jsonl."""
+    antwort = ""
+    try:
+        with open(pfad, encoding="utf8") as f:
+            for zeile in f:
+                try:
+                    d = json.loads(zeile)
+                except ValueError:
+                    continue
+                if d.get("type") != "message":
+                    continue
+                m = d.get("message") or {}
+                if m.get("role") == "user":
+                    antwort = ""
+                elif m.get("role") == "assistant":
+                    text = "\n".join(c.get("text", "") for c in m.get("content") or []
+                                     if isinstance(c, dict) and c.get("type") == "text").strip()
+                    if text:
+                        antwort = text
+    except OSError:
+        pass
+    return antwort
 
 
 def status(sid: str, gesendet: int) -> Dict[str, Any]:
@@ -212,5 +270,15 @@ def status(sid: str, gesendet: int) -> Dict[str, Any]:
     ende = info.get("turnEndedAt") or 0
     if info.get("isWorking") or info.get("status") == "busy" or ende < gesendet:
         return {"stand": "arbeitet"}
-    text = ((_api("GET", f"/api/v1/sessions/{sid}/last-response") or {}).get("text") or "").strip()
+    text = ""
+    if info.get("mode") == "pi":
+        auftrag = ""
+        for eintrag in regeln._lies(SITZUNGEN, {}).values():
+            if isinstance(eintrag, dict) and eintrag.get("id") == sid:
+                auftrag = str(eintrag.get("auftrag") or "")
+                break
+        pfad = _pi_transkript(info, auftrag)
+        text = _pi_lese_antwort(pfad) if pfad else ""
+    if not text:
+        text = ((_api("GET", f"/api/v1/sessions/{sid}/last-response") or {}).get("text") or "").strip()
     return {"stand": "fertig", "antwort": text or "(keine Antwort)"}
