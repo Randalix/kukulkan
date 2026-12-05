@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from email.utils import formataddr, getaddresses
 from pathlib import Path
@@ -38,10 +39,14 @@ import ki  # noqa: E402
 import push  # noqa: E402
 import regeln  # noqa: E402
 import senden  # noqa: E402
+import pakete  # noqa: E402
 import stil  # noqa: E402
 import morgens  # noqa: E402
 
 WEB = HIER / "web"
+
+# Pakete: ein Hintergrund-Lauf zur Zeit (Lock wird im Worker wieder freigegeben).
+_PAKETE_LOCK = threading.Lock()
 
 # Pfade, die Daten ändern oder Prozesse starten. Teils per GET erreichbar.
 SCHREIBEND = ("/api/tag/", "/api/tag_batch/", "/api/group/", "/api/send",
@@ -122,6 +127,40 @@ def create_app():
     def gesehen():
         tag = (request.get_json(silent=True) or {}).get("tag", "")
         return jsonify(regeln.gesehen_setzen([tag]))
+
+    # ---- Pakete/Bestellungen aus Shopping-Mails (casa/pakete.py) ----
+    def pakete_lauf_worker():
+        try:
+            # Eigene notmuch2-DB: kukulkan.get_db() hängt am Flask-App-Kontext (g), der hier fehlt.
+            pakete.lauf(notmuch2.Database())
+        except Exception as e:
+            print(f"pakete: Lauf fehlgeschlagen: {type(e).__name__}: {e}", flush=True)
+        finally:
+            _PAKETE_LOCK.release()
+
+    @app.route("/casa/api/pakete")
+    def pakete_uebersicht():
+        con = pakete.verbindung()
+        try:
+            return jsonify(pakete.uebersicht(con, laeuft=_PAKETE_LOCK.locked()))
+        finally:
+            con.close()
+
+    @app.route("/casa/api/pakete/lauf", methods=["POST"])
+    def pakete_lauf_anstossen():
+        """Hintergrund-Lauf anstoßen (erster Lauf = 90-Tage-Backfill). False, falls einer läuft."""
+        if _PAKETE_LOCK.acquire(blocking=False):
+            threading.Thread(target=pakete_lauf_worker, daemon=True).start()
+            return jsonify({"gestartet": True})
+        return jsonify({"gestartet": False, "laeuft": True})
+
+    @app.route("/casa/api/pakete/gesehen", methods=["POST"])
+    def pakete_gesehen():
+        con = pakete.verbindung()
+        try:
+            return jsonify(pakete.gesehen_setzen(con))
+        finally:
+            con.close()
 
     def neueste_mail(db, q):
         """Tab-Leiste (wie Gmail): neueste Mail seit dem letzten Öffnen der Kategorie (oder None)."""

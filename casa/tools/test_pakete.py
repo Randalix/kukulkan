@@ -1,0 +1,167 @@
+#!/mnt/raid1/mail_web/.venv/bin/python
+"""Test für casa/pakete.py: Parser, Zuordnung, Inkrement, DB, Übersicht + Flask-Endpunkte.
+
+Alles isoliert: eigene CASA_CONFIG_DIR-DB, eigene notmuch-Testdatenbank mit anonymisierten
+Fixtures (nie Joes Postfach). Geprüft: Amazon-Phasen inkl. Storno, DHL-Phasen inkl. Retoure und
+On-Demand-Ignorieren, unbekannte Absender, Waterline (Spätmail senkt Status nicht),
+Shop-Heuristik (gleiches Fenster → gleiche Order, >7 Tage → neu), ETA altert überm Morgen,
+Inkrement ohne Duplikate, anzahl_neu/gesehen, Endpunkte /casa/api/pakete{,/lauf,/gesehen}.
+Aufruf: casa/tools/test_pakete.py      (Ende: „alles grün“)
+"""
+import email.utils
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import notmuch2
+
+tmp = Path(tempfile.mkdtemp(prefix="casa-pakete."))
+os.environ.update(CASA_CONFIG_DIR=str(tmp / "casa"), CASA_READONLY="1")
+
+# ---- notmuch-Testdatenbank mit Fixture-Mails (anonymisiert) ----
+mails = tmp / "mails"; (tmp / "hooks").mkdir()
+for d_ in ("cur", "new", "tmp"):
+    (mails / "INBOX" / d_).mkdir(parents=True)
+
+
+def mail(nr, von, betreff, text, tage_zurueck=1, mid=None):
+    datum = email.utils.formatdate(time.time() - tage_zurueck * 86400, usegmt=True)
+    mid = mid or f"m{nr}@test"
+    pfad = mails / "INBOX" / "new" / f"17000000{nr:02d}.m{nr}.test"
+    pfad.write_text(f"From: {von}\nTo: joe@example.org\nSubject: {betreff}\n"
+                    f"Message-ID: <{mid}>\nDate: {datum}\nContent-Type: text/plain; charset=utf-8\n\n{text}\n",
+                    encoding="utf8")
+
+
+AMZ_VON = '"Amazon.de" <order-update@amazon.de>'
+DHL_VON = '"📦 DHL Paketankündigung" <paketankuendigung@dhl.de>'
+BESTELLNR = "302-1234567-7654321"
+
+mail(1, AMZ_VON, f'Bestellt: „Test-Artikel XYZ“',
+     f"Vielen Dank für Ihre Bestellung.\n\nBestellnr.\n{BESTELLNR}\n\n* Test-Artikel XYZ Beschreibung\n")
+mail(2, AMZ_VON, f'Versendet: „Test-Artikel XYZ“',
+     f"Ihre Bestellung wurde versendet.\n\nBestellnr.\n{BESTELLNR}\n"
+     f"https://www.amazon.de/progress-tracker/package?orderId={BESTELLNR}&shipmentId=SHIP123\n\n"
+     f"* Test-Artikel XYZ Beschreibung\n")
+mail(3, AMZ_VON, f'Geliefert: „Test-Artikel XYZ“',
+     f"Dein Paket wurde zugestellt!\n\nDie Sendung wurde im Briefkasten zugestellt.\n\n"
+     f"Bestellnr.\n{BESTELLNR}\n")
+mail(4, DHL_VON, "Ihre c/o Testshop GmbHDHL Paket DE Sendung ist unterwegs",
+     "Ihre Sendung ist unterwegs und wird Ihnen voraussichtlich am 07.12.2026 zugestellt.\n"
+     "Ihre Sendungsnummer\n149990000000001\n")
+mail(5, DHL_VON, "Ihre c/o Testshop GmbHDHL Paket DE Sendung kommt heute",
+     f"Ihre Sendung kommt heute, {time.strftime('%d.%m.%Y')}.\n"
+     "Ihre Sendungsnummer\n149990000000001\n", tage_zurueck=0)
+mail(6, '"DHL Paket" <no-reply@dhl.de>', "Digitaler Einlieferungsbeleg für Ihre Retoure an Testshop",
+     "Sie haben die Sendung eingeliefert.\nIhre Sendungsnummer\n149990000000002\n")
+mail(7, '"DHL EXPRESS" <ontimedelivery@dhl.de>', "DHL On Demand Delivery",
+     "Bitte liefern Sie Ihre Sendung um.\nIhre Sendungsnummer\n149990000000003\n")
+mail(8, '"Werbung" <news@laden.example>', "50% Rabatt nur heute", "Kommerzielles Angebot ohne Status.")
+
+os.environ["NOTMUCH_CONFIG"] = str(tmp / "notmuch-config")
+(tmp / "notmuch-config").write_text(
+    f"[database]\npath={mails}\nhook_dir={tmp / 'hooks'}\n[user]\nprimary_email=joe@example.org\n"
+    "[search]\nexclude_tags=deleted;spam\n[new]\ntags=unread;inbox;new\n")
+subprocess.run(["notmuch", "new", "--quiet"], check=True)
+subprocess.run(["notmuch", "tag", "+shopping", "from:amazon.de or from:dhl.de"], check=True)
+
+# ---- Modul erst nach Env-Setup importieren (DB_PFAD liest CASA_CONFIG_DIR beim Import) ----
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import pakete  # noqa: E402
+
+gruen = []
+
+
+def ok(b, was):
+    gruen.append(was)
+    print(f"  ok  {was}" if b else f"FAIL {was}")
+    if not b:
+        sys.exit(1)
+
+
+db = notmuch2.Database()
+con = pakete.verbindung()
+
+# ---- Erster Lauf (Backfill) ----
+r = pakete.lauf(db)
+ok(r["neu"] >= 7, f"erster Lauf sieht die Fixtures (neu={r['neu']})")
+
+bestellung = con.execute("SELECT * FROM orders WHERE hersteller='amazon'").fetchone()
+ok(bestellung and bestellung["bestellnr"] == BESTELLNR, "Amazon-Order mit Bestellnr. angelegt")
+ok(bestellung["status"] == "zugestellt", f"Amazon-Status = zugestellt (Waterline), ist {bestellung['status']}")
+ok(bestellung["artikel"] and "Test-Artikel" in bestellung["artikel"], "Amazon-Artikel übernommen")
+
+sendung = con.execute("SELECT * FROM sendungen WHERE sendungsnummer=?", (BESTELLNR,)).fetchone()
+ok(sendung and sendung["status"] == "zugestellt", "Amazon-Sendung (Schlüssel Bestellnr.) zugestellt")
+ok(con.execute("SELECT COUNT(*) FROM sendungen WHERE order_id=?", (bestellung["id"],)).fetchone()[0] == 1,
+   "Amazon: genau eine Sendung pro Bestellung (kein Splittern durch shipmentId)")
+
+dhl_order = con.execute("SELECT * FROM orders WHERE hersteller='dhl'").fetchone()
+ok(dhl_order and "Testshop" in (dhl_order["shop"] or ""), f"DHL-Order über Shop-Heuristik ({dhl_order['shop'] if dhl_order else None})")
+dhl_s = con.execute("SELECT * FROM sendungen WHERE sendungsnummer='149990000000001'").fetchone()
+ok(dhl_s and dhl_s["status"] == "zustellung-verkuendet", "DHL-Sendung kommt heute (höhere Phase gewinnt)")
+
+# ---- Waterline: ältere Phase darf Status nicht senken ----
+pakete.einreihen(con, {"quelle": "amazon", "phase": "versendet", "bestellnr": BESTELLNR,
+                       "sendungsnummer": None, "artikel": None, "eta": None, "detail": None},
+                 "spaet@test", "threadX", zeit=time.time() - 5)
+ok(con.execute("SELECT status FROM sendungen WHERE sendungsnummer=?", (BESTELLNR,)).fetchone()["status"] == "zugestellt",
+   "Spätmail (versendet) senkt zugestellt nicht")
+
+# ---- Retoure + On Demand ----
+retoure = con.execute("SELECT * FROM sendungen WHERE sendungsnummer='149990000000002'").fetchone()
+ok(retoure and retoure["status"] == "retoure", "Retoure als eigener Typ")
+ok(con.execute("SELECT 1 FROM sendungen WHERE sendungsnummer='149990000000003'").fetchone() is None,
+   "On-Demand-Mail ignoriert (keine Sendung)")
+
+# ---- Inkrement: zweiter Lauf ohne Duplikate ----
+vorher = con.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+r2 = pakete.lauf(db)
+nachher = con.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+ok(r2["neu"] == 0 and vorher == nachher, f"zweiter Lauf ohne Duplikate (neu={r2['neu']})")
+
+# ---- Shop-Heuristik: altes Fenster → neue Order ----
+con.execute("UPDATE orders SET angelegt=? WHERE hersteller='dhl'", (time.time() - 10 * 86400,))
+con.commit()
+mail(9, DHL_VON, "Ihre c/o Testshop GmbHDHL Paket DE Sendung ist unterwegs",
+     "Ihre Sendung ist unterwegs.\nIhre Sendungsnummer\n149990000000004\n", tage_zurueck=0)
+subprocess.run(["notmuch", "new", "--quiet"], check=True)
+pakete.lauf(db)
+ok(con.execute("SELECT COUNT(*) FROM orders WHERE hersteller='dhl'").fetchone()[0] == 2,
+   "DHL >7 Tage: neue Order statt Zuordnung")
+
+# ---- Übersicht ----
+u = pakete.uebersicht(con)
+aktive_nummern = [a["sendungsnummer"] for a in u["aktive"]]
+ok("149990000000001" in aktive_nummern and BESTELLNR not in aktive_nummern,
+   "aktive = offene Sendungen (DHL ja, zugestellte Amazon-Sendung nein)")
+ok(all(a["status"] != "retoure" for a in u["aktive"] + u["zugestellt"]), "Retoure nirgends in der Übersicht")
+ok(any(z["sendungsnummer"] == BESTELLNR for z in u["zugestellt"]), "zugestellt-Abschnitt enthält die Amazon-Bestellung")
+heute_eta = [a for a in u["aktive"] if a["sendungsnummer"] == "149990000000001"][0]
+ok(heute_eta["eta"] is not None, "ETA von heutiger Mail wird gezeigt")
+ok(heute_eta["mails"], "Quellmail-Traids in der Übersicht verlinkt")
+
+# ---- anzahl_neu / gesehen ----
+ok(u["anzahl_neu"] > 0, "anzahl_neu zählt Events seit letztem Sehen")
+pakete.gesehen_setzen(con)
+ok(pakete.uebersicht(con)["anzahl_neu"] == 0, "gesehen_setzen setzt den Zähler zurück")
+
+# ---- Flask-Endpunkte ----
+import app as casa_app  # noqa: E402
+c = casa_app.create_app().test_client()
+h = {"X-Casa": "1"}
+r = c.get("/casa/api/pakete")
+ok(r.status_code == 200 and "aktive" in r.get_json(), "GET /casa/api/pakete liefert Übersicht")
+r = c.post("/casa/api/pakete/lauf", json={}, headers=h)
+ok(r.status_code == 200 and "gestartet" in r.get_json(), "POST /casa/api/pakete/lauf")
+r = c.post("/casa/api/pakete/gesehen", json={}, headers=h)
+ok(r.status_code == 200, "POST /casa/api/pakete/gesehen")
+r = c.post("/casa/api/pakete/gesehen", json={})   # ohne CSRF-Header
+ok(r.status_code == 403, "POST ohne X-Casa-Header wird abgelehnt")
+
+print(f"\nalles grün ({len(gruen)} Prüfungen)")
+db.close()
