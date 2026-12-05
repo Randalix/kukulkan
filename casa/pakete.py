@@ -357,18 +357,19 @@ def uebersicht(con: sqlite3.Connection, laeuft: bool = False) -> Dict[str, Any]:
             eta = None
         status, status_text = s["status"], STATUS_TEXT.get(s["status"], s["status"])
         if status == "zustellung-verkuendet":
-            # „Kommt heute“ darf nur stehen, solange die Zustell-Ankündigung für heute gilt (Joe 05.12.:
-            # gestrige „kommt heute“-Mail hielt das Paket dauerhaft für unterwegs, obwohl es schon da war).
-            # ETA in der Zukunft → Datum nennen; ETA/Ankündigung älter → zurück auf „Unterwegs“,
-            # bis eine Zustell-Mail kommt.
+            # Die Zustell-Ankündigung („In Zustellung“ / „Zustellung heute“) IST der Stichtag
+            # (Joe 05.12.): am Ankündigungstag „Kommt heute“, ab dem FOLLOWENDEN Tag gilt die
+            # Sendung als zugestellt — auch ohne Zustell-Mail (Amazon bestätigt nicht immer;
+            # eine gestrige „kommt heute“-Mail heißt: das Paket ist da).
             try:
                 eta_tag = time.strftime("%Y-%m-%d", time.strptime(s["eta"], "%d.%m.%Y")) if s["eta"] else None
             except ValueError:
                 eta_tag = None
-            if eta_tag and eta_tag > heute:
-                status_text = f"Kommt am {s['eta']}"
-            elif (eta_tag or time.strftime("%Y-%m-%d", time.localtime(s["status_zet"] or 0))) < heute:
-                status, status_text, eta = "unterwegs", STATUS_TEXT["unterwegs"], None
+            ankündigung = eta_tag or time.strftime("%Y-%m-%d", time.localtime(s["status_zet"] or 0))
+            if ankündigung > heute:
+                status_text = f"Kommt am {s['eta']}" if s["eta"] else "Kommt bald"
+            elif ankündigung < heute:
+                status, status_text, eta = "zugestellt", STATUS_TEXT["zugestellt"], None
         return {"sendungsnummer": s["sendungsnummer"], "order_id": s["order_id"],
                 "hersteller": o["hersteller"], "shop": o["shop"],
                 "artikel": s["artikel"] or o["artikel"], "bestellnr": o["bestellnr"],
@@ -378,13 +379,13 @@ def uebersicht(con: sqlite3.Connection, laeuft: bool = False) -> Dict[str, Any]:
                     "SELECT DISTINCT thread FROM events WHERE sendung_id=? AND thread IS NOT NULL "
                     "ORDER BY zeit DESC", (s["id"],))]}
 
-    aktive = [zeile(s) for s in con.execute(
+    # Eine Zeile kann ihr Alterungs-Ergebnis („Ankündigung gestern → zugestellt“) erst in
+    # zeile() ableiten — deshalb alle zeilen, dann nach ABGELEITEM Status verteilen.
+    alle = [zeile(s) for s in con.execute(
         "SELECT s.* FROM sendungen s JOIN orders o ON o.id=s.order_id "
-        "WHERE s.status NOT IN ('zugestellt','storniert','retoure') ORDER BY s.status_zet DESC")]
-    zugestellt = [zeile(s) for s in con.execute(
-        "SELECT s.* FROM sendungen s JOIN orders o ON o.id=s.order_id "
-        "WHERE s.status IN ('zugestellt','storniert') ORDER BY s.status_zet DESC LIMIT ?",
-        (ZUGESTELLT_MAX,))]
+        "WHERE s.status != 'retoure' ORDER BY s.status_zet DESC")]
+    aktive = [z for z in alle if z["status"] not in ("zugestellt", "storniert")]
+    zugestellt = [z for z in alle if z["status"] in ("zugestellt", "storniert")][:ZUGESTELLT_MAX]
     gesehen = float(_meta(con, "gesehen") or 0)
     anzahl_neu = con.execute("SELECT COUNT(*) FROM events WHERE zeit>? AND phase!='retoure'",
                              (gesehen,)).fetchone()[0]
