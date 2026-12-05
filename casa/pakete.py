@@ -57,7 +57,9 @@ _DHL_VON = re.compile(r"@dhl\.de\s*>?\s*$", re.I)
 _DHL_PHASE = [(re.compile(r"On Demand", re.I), None),
               (re.compile(r"Retoure|Einlieferungsbeleg", re.I), "retoure"),
               (re.compile(r"kommt heute"), "zustellung-verkuendet"),
-              (re.compile(r"Abladeort|Ablageort"), "unterwegs"),
+              # „liegt am gewünschten Ablageort“ ist eine Zustellbestätigung (Joe-Audit 05.12.),
+              # nicht „unterwegs“ — sonst hängt die Sendung wochenlang als aktiv in der Leiste.
+              (re.compile(r"Abladeort|Ablageort"), "zugestellt"),
               (re.compile(r"zugestellt|Sendung erhalten", re.I), "zugestellt"),
               (re.compile(r"fehlgeschlagen|abgeholt", re.I), "unterwegs"),
               (re.compile(r"ist unterwegs"), "unterwegs")]
@@ -65,6 +67,8 @@ _DHL_NUMMER = re.compile(r"\b(\d{15})\b")
 _DHL_PIECECODE = re.compile(r"piececode=([A-Z]{0,4}\d{10,30})")
 _DHL_NR_KONTEXT = re.compile(r"Sendungsnummer\s*([A-Z]{0,4}\d{10,30})")
 _DHL_SHOP = re.compile(r"c/o\s+(.+?)(?:DHL\b|$)", re.I)
+# Ohne „c/o“ nennt DHL den Shop im Sichttext: „Ihre Girav Sendung kommt heute“.
+_DHL_SHOP_IHR = re.compile(r"Ihre\s+(.+?)\s+Sendung", re.I)
 _DATUM = re.compile(r"\b(\d{2})\.(\d{2})\.(\d{4})")
 
 
@@ -79,7 +83,9 @@ def parse_mail(von: str, betreff: str, text: str) -> List[Dict[str, Any]]:
         bestellnr = _BESTELLNR.search(text or "")
         if phase is None or not bestellnr:
             return []                       # kein Status oder nicht zuordenbar → verwerfen
-        artikel = _AMZ_ARTIKEL.search(text or "") or _AMZ_BETREFF_ARTIKEL.search(betreff)
+        # Betreff-Artikel zuerst: bei Mehrartikel-Bestellungen-listet der Mailtext beliebige
+        # Positionen, der Betreff nennt das mit dieser Mail versendete Produkt (Joe-Audit 05.12.).
+        artikel = _AMZ_BETREFF_ARTIKEL.search(betreff) or _AMZ_ARTIKEL.search(text or "")
         shipment = _SHIPMENTID.search(text or "")
         detail = _AMZ_DETAIL.search(text or "")
         return [{"quelle": "amazon", "phase": phase, "bestellnr": bestellnr.group(1),
@@ -93,11 +99,17 @@ def parse_mail(von: str, betreff: str, text: str) -> List[Dict[str, Any]]:
         nummern = _dhl_sendungsnummern(text or "")
         if not nummern:
             return []
-        shop = _DHL_SHOP.search(betreff)
+        _shop = _DHL_SHOP.search(betreff)
+        if _shop:
+            shop = _shop.group(1).strip()[:80]
+        else:
+            _ihr = _DHL_SHOP_IHR.search(betreff)
+            # „Ihre NAGOTEC SL            -B2C- Sendung …“ → Shop-Teil vor dem Kanal-Suffix
+            shop = _ihr.group(1).split("-B2C-")[0].strip()[:80] if _ihr else None
         eta = _DATUM.search(text or "")
         bestellnr = _BESTELLNR.search(text or "")
         return [{"quelle": "dhl", "phase": phase, "sendungsnummer": nummern[0],
-                 "shop": shop.group(1).strip()[:80] if shop else None,
+                 "shop": shop,
                  "eta": f"{eta.group(1)}.{eta.group(2)}.{eta.group(3)}" if eta else None,
                  "bestellnr": bestellnr.group(1) if bestellnr else None,
                  "artikel": None, "detail": None}]
@@ -305,9 +317,10 @@ def _textpart(msg) -> str:
                 payload = part.get_payload(decode=True) or b""
                 t = payload.decode(part.get_content_charset() or "utf-8", "replace")
             # DHL schickt kaputte Mails: ihr „text/plain“ ist rohes HTML → schälen, sonst
-            # findet der Parser weder Sendungsnummer noch Datum.
+            # findet der Parser weder Sendungsnummer noch Datum. href-Werte bleiben stehen:
+            # die Sendungsnummer steht oft nur im Tracking-Link als piececode=… (Audit 05.12.).
             if "</" in t and re.search(r"<(td|div|a|p|span)\b", t):
-                t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", t))
+                t = _html_schaelen(t)
             return t
     for part in em.walk():
         if part.get_content_type() == "text/html":
@@ -316,8 +329,16 @@ def _textpart(msg) -> str:
             except Exception:
                 payload = part.get_payload(decode=True) or b""
                 html = payload.decode(part.get_content_charset() or "utf-8", "replace")
-            return re.sub(r"<[^>]+>", " ", html)
+            return _html_schaelen(html)
     return ""
+
+
+def _html_schaelen(html: str) -> str:
+    """Tags entfernen, aber href-Werte als Text stehen lassen (Tracking-Links tragen piececode)."""
+    def _tag(m: re.Match) -> str:
+        href = re.search(r"href=[\"']?([^\"'\s>]+)", m.group(0))
+        return " " + (href.group(1) if href else "") + " "
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", _tag, html))
 
 
 # --- Übersicht für die UI ---

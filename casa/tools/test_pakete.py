@@ -64,6 +64,12 @@ mail(6, '"DHL Paket" <no-reply@dhl.de>', "Digitaler Einlieferungsbeleg für Ihre
 mail(7, '"DHL EXPRESS" <ontimedelivery@dhl.de>', "DHL On Demand Delivery",
      "Bitte liefern Sie Ihre Sendung um.\nSendungsnummer JJD149990000000003742\n")
 mail(8, '"Werbung" <news@laden.example>', "50% Rabatt nur heute", "Kommerzielles Angebot ohne Status.")
+# Joe-Audit 05.12.: Ablageort ist Zustellung; Shop auch ohne „c/o“; Betreff-Artikel bei Mehrartikel-Bestellung
+mail(10, DHL_VON, "Ihre Ablageo-Shop            -B2C- Sendung liegt am gewünschten Ablageort",
+     '<a href="https://nol.paket.dhl.de/x.html?piececode=JJD149990000000005742">Sendung verfolgen</a>')
+BESTELLNR2 = "302-7654321-1234567"
+mail(11, AMZ_VON, 'Versendet: „Betreff-Artikel Multi“',
+     f"Bestellnr.\n{BESTELLNR2}\n\n* Irrelvant-Artikel A\n* Irrelvant-B\n")
 
 os.environ["NOTMUCH_CONFIG"] = str(tmp / "notmuch-config")
 (tmp / "notmuch-config").write_text(
@@ -107,6 +113,17 @@ dhl_order = con.execute("SELECT * FROM orders WHERE hersteller='dhl' AND shop LI
 ok(dhl_order is not None, "DHL-Order über Shop-Heuristik (c/o aus Betreff)")
 dhl_s = con.execute("SELECT * FROM sendungen WHERE sendungsnummer='149990000000001'").fetchone()
 ok(dhl_s and dhl_s["status"] == "zustellung-verkuendet", "DHL-Sendung kommt heute (höhere Phase gewinnt)")
+# Joe-Audit 05.12.
+_ablageort = con.execute("SELECT * FROM sendungen WHERE sendungsnummer='149990000000005'").fetchone()
+ok(_ablageort and _ablageort["status"] == "zugestellt",
+   "„liegt am gewünschten Ablageort“ zählt als zugestellt (nicht unterwegs)")
+_ablage_order = con.execute("SELECT * FROM orders WHERE id=?", (_ablageort["order_id"],)).fetchone() \
+    if _ablageort else None
+ok(_ablage_order and _ablage_order["shop"] == "Ablageo-Shop",
+   "Shop-Fallback „Ihre <Shop> Sendung“ ohne c/o (-B2C- abgeschnitten)")
+_multi = con.execute("SELECT * FROM sendungen WHERE sendungsnummer=?", (BESTELLNR2,)).fetchone()
+ok(_multi and _multi["artikel"] == "Betreff-Artikel Multi",
+   "Amazon: Betreff-Artikel gewinnt gegen die Text-Aufzählung (Mehrartikel-Bestellung)")
 # Parser-Fallbacks direkt (ohne DB): nackte 15-stellige Zahl, Retoure-Code ohne Präfix
 _nackt = pakete.parse_mail("a@dhl.de", "Ihre Sendung ist unterwegs", "Nr. 149990000000009")
 _retoure_code = pakete.parse_mail("a@dhl.de", "Einlieferungsbeleg", "Sendungsnummer 239260426599")
@@ -140,7 +157,8 @@ ok(r2["neu"] == 0 and vorher == nachher, f"zweiter Lauf ohne Duplikate (neu={r2[
 con.execute("UPDATE orders SET angelegt=? WHERE hersteller='dhl'", (time.time() - 10 * 86400,))
 con.commit()
 pakete.lauf(db)
-ok(con.execute("SELECT COUNT(*) FROM orders WHERE hersteller='dhl'").fetchone()[0] == 2,
+# 3 = Testshop (Fixture 4/5/9), Retoure-Beleg (shoplos) und Ablageo-Shop (Fixture 10)
+ok(con.execute("SELECT COUNT(*) FROM orders WHERE hersteller='dhl'").fetchone()[0] == 3,
    "DHL >7 Tage: neue Order statt Zuordnung")
 
 # ---- Übersicht ----
