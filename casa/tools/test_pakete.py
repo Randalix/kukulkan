@@ -164,7 +164,8 @@ import app as casa_app  # noqa: E402
 c = casa_app.create_app().test_client()
 h = {"X-Casa": "1"}
 r = c.get("/casa/api/pakete")
-ok(r.status_code == 200 and "aktive" in r.get_json(), "GET /casa/api/pakete liefert Übersicht")
+ok(r.status_code == 200 and "aktive" in r.get_json() and r.get_json()["db_leer"] is False,
+   "GET /casa/api/pakete liefert Übersicht (inkl. db_leer=false)")
 r = c.post("/casa/api/pakete/lauf", json={}, headers=h)
 ok(r.status_code == 200 and "gestartet" in r.get_json(), "POST /casa/api/pakete/lauf")
 r = c.post("/casa/api/pakete/gesehen", json={}, headers=h)

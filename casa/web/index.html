@@ -48,6 +48,22 @@
   #auswahl .rechts { margin-left: auto; display: flex; gap: 6px; }
   #filter .gtitel { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--leise); white-space: nowrap; }
   #filter .chips { padding: 0; border: 0; overflow: visible; }
+  /* Pakete-Leiste zwischen Filter und Kategorien: zugeklappt eine Vorschau-Zeile, ausgeklappt die Übersicht */
+  #pakete-leiste { flex: none; margin: 0 14px 10px; padding: 0; overflow: hidden; }
+  #pakete-leiste .pak-kopf { display: flex; align-items: center; gap: 10px; padding: 6px 12px; min-width: 0; }
+  #pakete-leiste .pak-toggle { display: flex; align-items: center; gap: 6px; flex: none; background: none; border: 0; padding: 2px 0; font-weight: 600; white-space: nowrap; }
+  #pakete-leiste .pak-vorschau { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+  .pak-z { display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 300px; border: 1px solid var(--linie); border-radius: 999px; padding: 2px 9px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pak-ph { flex: none; font-size: 11px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; color: var(--leise); }
+  .pak-ph.live { color: var(--akzent); }
+  #pakete-leiste .pak-auf { border-top: 1px solid var(--linie); padding: 4px 0 6px; max-height: 45vh; overflow: auto; }
+  #pakete-leiste .pak-zeile { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; padding: 6px 12px; font-size: 14px; }
+  #pakete-leiste .pak-zeile:hover { background: var(--rand); }
+  #pakete-leiste .pak-zeile .wer { flex: none; max-width: 40%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pakete-leiste .pak-zeile .was { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--leise); }
+  #pakete-leiste .pak-zeile .wann { flex: none; font-size: 12px; color: var(--leise); white-space: nowrap; }
+  #pakete-leiste .pak-gruppe { padding: 8px 12px 2px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--leise); }
+  body.auswahl #pakete-leiste { display: none !important; }
   #filter .chip { font-size: 14px; padding: 5px 12px; }
   #themen-neu[aria-busy="true"] { animation: dreh 1s linear infinite; }
   @keyframes dreh { to { transform: rotate(360deg); } }
@@ -405,6 +421,7 @@
   <div class="gruppe"><span class="gtitel">✦ Themen</span><div class="chips" id="themen" role="toolbar" aria-label="Aktuelle Themen (vom Assistenten)"></div>
     <button class="chip" type="button" id="themen-neu" title="Themen neu erzeugen (lokales Modell)" aria-label="Themen neu erzeugen">↻</button></div>
 </nav>
+<nav class="block" id="pakete-leiste" aria-label="Pakete" hidden></nav>
 <nav id="auswahl" class="block" aria-label="Auswahl">
   <b id="auswahl-n">0 gewählt</b>
   <button class="knopf" type="button" data-aktion="archiv" title="e">Archiv</button>
@@ -1742,7 +1759,48 @@ function linkOeffnen(u) {
 /* Aktualisieren bei aktiver Nutzung (Tab sichtbar + Fokus): alle 5 s Stempel prüfen, Server holt ≤ 1×/min ab.
    Neu geladen wird nur, wenn nichts verloren geht (keine Auswahl, kein Entwurf, kein angefangener Text); sonst später. */
 const STAND_TAKT = window.casaStandTakt ?? 5000;    // Tests: casaStandTakt = 0 schaltet ab
-let standAlt = null, standNachholen = false, standLaeuft = false;
+let standAlt = null, standNachholen = false, standLaeuft = false, paketeNach = false, paketeLauf = false;
+
+/* ---------- Pakete-Leiste: Bestell-/Paketstatus aus Shopping-Mails (Backend: casa/pakete.py).
+   Zugeklappt eine Vorschau-Zeile über den aktiven Sendungen, ausgeklappt die Übersicht inkl. Zugestellt.
+   Nachlauf läuft über den Stand-Takt: Mailbox geändert → POST /lauf, SOLANGE der Scan läuft, alle 5 s neu laden. */
+let paketeAuf = (() => { try { return localStorage.getItem('casa-pakete-auf') === '1'; } catch { return false; } })();
+async function paketeLade() {
+  try {
+    if (paketeNach) { paketeNach = false; post('/casa/api/pakete/lauf', {}).catch(() => { }); }
+    const d = await api('/casa/api/pakete');
+    paketeLauf = d.laeuft;
+    if (d.db_leer) post('/casa/api/pakete/lauf', {}).catch(() => { });   // erste Benützung: Backfill anstoßen
+    paketeZeichne(d);
+  } catch (e) { console.warn('pakete', e); }
+}
+function paketeKlapp() {
+  paketeAuf = !paketeAuf;
+  try { localStorage.setItem('casa-pakete-auf', paketeAuf ? '1' : '0'); } catch { }
+  if (paketeAuf) post('/casa/api/pakete/gesehen', {}).catch(() => { });
+  paketeLade();
+}
+function paketeZeichne(d) {
+  const leiste = $('#pakete-leiste'), aktiv = d.aktive || [];
+  if (!d.laeuft && !aktiv.length && !paketeAuf) { leiste.hidden = true; leiste.replaceChildren(); return; }
+  const zeile = s => el('button', { class: 'pak-zeile', type: 'button', title: 'Quellmail öffnen', onclick: () => s.mails?.length && oeffne(s.mails[0]) },
+    el('span', { class: 'pak-ph' + (s.status === 'zugestellt' ? '' : ' live') }, s.status_text),
+    el('span', { class: 'wer' }, s.shop || s.hersteller),
+    el('span', { class: 'was' }, s.artikel || s.bestellnr || s.sendungsnummer || ''),
+    el('span', { class: 'wann' }, s.eta || ''));
+  leiste.hidden = false;
+  leiste.replaceChildren(
+    el('div', { class: 'pak-kopf' },
+      el('button', { class: 'pak-toggle', type: 'button', 'aria-expanded': String(paketeAuf), 'aria-controls': 'pakete-auf', onclick: paketeKlapp },
+        '📦', el('b', {}, paketeLauf && !aktiv.length ? 'Pakete werden erstellt …' : `${aktiv.length} unterwegs`), paketeAuf ? '▴' : '▾'),
+      !paketeAuf && aktiv.length ? el('div', { class: 'pak-vorschau' },
+        ...aktiv.slice(0, 5).map(s => el('span', { class: 'pak-z', title: s.artikel || '' },
+          el('span', { class: 'pak-ph live' }, s.status_text), `${s.shop || s.hersteller}${s.artikel ? ' — ' + s.artikel : ''}`))) : null),
+    paketeAuf ? el('div', { class: 'pak-auf', id: 'pakete-auf' },
+      ...aktiv.map(zeile),
+      (d.zugestellt || []).length ? el('div', { class: 'pak-gruppe' }, `Zugestellt (${d.zugestellt.length})`) : null,
+      ...(d.zugestellt || []).map(zeile)) : null);
+}
 const appAktiv = () => document.visibilityState === 'visible' && document.hasFocus();
 function standStoertNicht() {
   const f = document.activeElement;
@@ -1754,9 +1812,10 @@ async function standPruefen() {
   standLaeuft = true;
   try {
     const r = await api('/casa/api/stand?aktiv=1');
-    if (standAlt && r.stand !== standAlt) standNachholen = true;
+    if (standAlt && r.stand !== standAlt) { standNachholen = true; paketeNach = true; }
     standAlt = r.stand;
-    if (standNachholen && standStoertNicht()) { standNachholen = false; await Promise.all([ladeMeta(), suche(zustand.query, true)]); }
+    if (standNachholen && standStoertNicht()) { standNachholen = false; await Promise.all([ladeMeta(), suche(zustand.query, true), paketeLade()]); }
+    else if (paketeLauf) paketeLade();   // Backfill/Nachlauf läuft: Status alle 5 s nachziehen
   } catch (e) { console.warn('stand', e); }
   finally { standLaeuft = false; }
 }
@@ -1766,6 +1825,7 @@ if (STAND_TAKT > 0) {
   addEventListener('focus', standPruefen);
   standPruefen();
 }
+paketeLade();
 
 /* Handy: Suchzeile nur auf Abruf (Lupe), schließt beim Verlassen des Feldes und mit Esc.
    Desktop: Lupe/„/“ öffnet Filterleiste + Suchfeld (Cursor im Feld), Esc schließt beides */

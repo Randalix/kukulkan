@@ -352,4 +352,5 @@ def uebersicht(con: sqlite3.Connection, laeuft: bool = False) -> Dict[str, Any]:
     gesehen = float(_meta(con, "gesehen") or 0)
     anzahl_neu = con.execute("SELECT COUNT(*) FROM events WHERE zeit>? AND phase!='retoure'",
                              (gesehen,)).fetchone()[0]
-    return {"laeuft": laeuft, "aktive": aktive, "zugestellt": zugestellt, "anzahl_neu": anzahl_neu}
+    return {"laeuft": laeuft, "db_leer": _meta(con, "scan_von") is None,
+          "aktive": aktive, "zugestellt": zugestellt, "anzahl_neu": anzahl_neu}

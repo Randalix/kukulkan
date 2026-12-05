@@ -5,7 +5,7 @@ Aufruf:  casa/tools/test_ui.py                 Test
          casa/tools/test_ui.py --bilder DIR    zusätzlich Screenshots (Testdaten)
 Braucht: .venv (casa/tools/setup-venv.sh), /usr/bin/chromium, python3-playwright.
 """
-import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import argparse, json, os, re, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -1125,6 +1125,61 @@ try:
         neu.value.wait_for_url('https://nackt.example/**', timeout=5000)
         ok(neu.value.url == 'https://nackt.example/a?b=1', f'HTML: Klick auf nackte URL öffnet neuen Tab ({neu.value.url})')
         ok(not p.jsfehler, f'keine JS-Fehler {p.jsfehler}')
+        p.close()
+
+        # Pakete-Leiste: erst verborgen (leere DB), dann aktive Sendung + Zugestellt-Abschnitt, Zustand gemerkt
+        print('Pakete')
+        ctx = b.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2)
+        p = ctx.new_page()
+        p.add_init_script('window.casaStandTakt = 0')
+        p.goto(basis); p.wait_for_selector('.thr')
+        tid = nm('search', 'id:extern@test').strip().split(':', 1)[1].split()[0]   # Textformat: „thread:<id>  …“
+        db = tmp / 'casa' / 'pakete.db'
+        for _ in range(40):                       # erste Seite: DB anlegen + Erst-Scan abwarten
+            if db.exists() and p.evaluate("fetch('/casa/api/pakete').then(r => r.json()).then(d => !d.laeuft)"):
+                break
+            time.sleep(0.25)
+        ok(p.locator('#pakete-leiste').is_hidden(), 'Leiste verborgen, solange nichts aktiv ist')
+        con = sqlite3.connect(db)
+        con.executescript(f"""
+          INSERT INTO orders (id, hersteller, shop, bestellnr, artikel, status) VALUES
+            (1,'amazon','Testshop','220-1234567-1234567','SPAX Schrauben','unterwegs'),
+            (2,'dhl',NULL,NULL,NULL,'zugestellt');
+          INSERT INTO sendungen (id, sendungsnummer, order_id, hersteller, shop, artikel, status) VALUES
+            (1,'149990000000001',1,'amazon','Testshop','SPAX Schrauben','unterwegs'),
+            (2,'239260426597',2,'dhl',NULL,'Andere Sendung','zugestellt');
+          INSERT INTO events (sendung_id, phase, zeit, thread) VALUES (1,'unterwegs',{int(time.time())},{tid!r});
+        """)
+        con.commit(); con.close()
+        p.reload(); p.wait_for_selector('#pakete-leiste:not([hidden])')
+        ok('1 unterwegs' in p.locator('#pakete-leiste .pak-toggle').inner_text(), 'Leiste zeigt „1 unterwegs“')
+        vorschau = p.locator('#pakete-leiste .pak-vorschau').inner_text()   # CSS macht den Status-Span gross
+        ok('UNTERWEGS' in vorschau and 'Testshop' in vorschau, f'Vorschau-Zeile nennt Status und Shop ({vorschau!r})')
+        p.click('#pakete-leiste .pak-toggle'); p.wait_for_selector('#pakete-auf')
+        ok('SPAX Schrauben' in p.locator('#pakete-auf').inner_text(), 'Ausgeklappt: aktive Sendung mit Artikel')
+        auf = p.locator('#pakete-auf').inner_text()
+        ok('ZUGESTELLT (1)' in auf and 'Andere Sendung' in auf, 'Ausgeklappt: Abschnitt „Zugestellt“ mit der Lieferung')
+        p.locator('#pakete-auf .pak-zeile').first.click()
+        p.wait_for_selector('#mail', state='visible')
+        try:
+            p.wait_for_function("document.querySelector('#mail')?.innerText.includes('Extern HTML')", timeout=8000)
+            geoeffnet = True
+        except Exception:
+            geoeffnet = False
+        dbg = p.evaluate("t => fetch('/api/thread/?thread=' + t).then(r => r.json()).then(a => [a.length, document.querySelector('#mail-titel').textContent])", tid)
+        ok(geoeffnet, f'Klick auf Sendung öffnet die Quellmail (tid={tid!r}, thread-api={dbg!r})')
+        p2 = ctx.new_page()   # gleicher Context → localStorage geteilt
+        p2.add_init_script('window.casaStandTakt = 0')
+        p2.goto(basis); p2.wait_for_selector('#pakete-auf')
+        ok(p2.locator('#pakete-leiste .pak-toggle').get_attribute('aria-expanded') == 'true', 'Ausgeklappt-Zustand bleibt gemerkt (localStorage)')
+        p2.close(); p.close()
+        p = neue_seite(b, 412, 900)
+        p.wait_for_selector('#pakete-leiste:not([hidden])')
+        ok(p.locator('#pakete-leiste').bounding_box()['width'] <= 412 and p.locator('#pakete-leiste .pak-vorschau').is_visible(),
+           'Handy (412): Leiste sichtbar, innerhalb der Breite')
+        if bilder: p.screenshot(path=str(bilder / 'handy-pakete.png'))
+        ok(not p.jsfehler, f'keine JS-Fehler auf der Pakete-Seite {p.jsfehler}')
+        p.close()
         b.close()
 finally:
     srv.terminate(); srv.wait(5); llm.shutdown()
