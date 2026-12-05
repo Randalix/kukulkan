@@ -26,7 +26,12 @@ import regeln
 API = os.getenv("CASA_CODEMAN_URL", "http://127.0.0.1:3459").rstrip("/")
 UI = os.getenv("CASA_CODEMAN_UI", "https://codeman.casapicante.duckdns.org/")
 ENV_DATEI = Path(os.getenv("CASA_CODEMAN_ENV", str(Path.home() / ".codeman" / ".env")))
-MODELL = os.getenv("CASA_CODEMAN_MODELL", "")          # leer = Codeman-Standard
+# Default seit 2026-12-05 (Joe): pi-Mode mit lokalem Qwen4-35B-A3B (Huff, via coder-wake-proxy),
+# voller Zugriff (--approve). Leer = respective Default aus pi/Codeman; CASA_CODEMAN_MODE=claude
+# baut den alten Pfad wieder her.
+MODE = os.getenv("CASA_CODEMAN_MODE", "pi")
+PROVIDER = os.getenv("CASA_CODEMAN_PROVIDER", "hufflepuff-coder")
+MODELL = os.getenv("CASA_CODEMAN_MODELL", "qwen4-35b-a3b")
 SITZUNGEN = "codeman-sitzungen.json"
 MAX_FRAGE, MAX_KONTEXT = 4000, 24000
 NAME_OK = re.compile(r"^[\w .\-äöüÄÖÜß]{1,80}$")
@@ -109,13 +114,26 @@ def link(sid: str) -> str:
 
 
 def _starten(case: str, name: str) -> str:
-    daten = {"caseName": case, "mode": "claude", "sessionName": name[:80]}
-    if MODELL:
-        daten["model"] = MODELL
+    daten: Dict[str, Any] = {"caseName": case, "mode": MODE, "sessionName": name[:80]}
+    if MODE == "pi":
+        # pi nimmt Modell/Provider im eigenen Config-Objekt (top-level `model` lehnt Codeman für
+        # Nicht-Claude ab). approveProjectTrust fehlt → Codeman erzwingt --no-approve; Joe will
+        # vollen Zugriff. Der Bereitschafts-Match ist unten mode-abhängig.
+        konfig: Dict[str, Any] = {"approveProjectTrust": True}
+        if PROVIDER:
+            konfig["provider"] = PROVIDER
+        if MODELL:
+            konfig["model"] = MODELL
+        daten["piConfig"] = konfig
+        match = "%E2%94%80"                      # „─“: pi zeichnet den Composer zwischen zwei solchen Linien
+    else:
+        if MODELL:
+            daten["model"] = MODELL
+        match = "shift%2Btab"                    # Claudes Composer-Umschalter
     sid = (_api("POST", "/api/v1/quick-start", daten, timeout=60) or {}).get("sessionId")
     if not sid:
         raise CodemanFehler("Codeman hat keine Sitzung gestartet")
-    w = (_api("GET", f"/api/v1/sessions/{sid}/wait-output?match=shift%2Btab&from=buffer&timeout=60000",
+    w = (_api("GET", f"/api/v1/sessions/{sid}/wait-output?match={match}&from=buffer&timeout=60000",
               timeout=75) or {}).get("wait") or {}
     if not w.get("matched"):
         raise CodemanFehler("Agent ist nicht bereit geworden" + (" (beendet)" if w.get("ended") else ""))
