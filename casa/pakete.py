@@ -71,11 +71,52 @@ _DHL_SHOP = re.compile(r"c/o\s+(.+?)(?:DHL\b|$)", re.I)
 _DHL_SHOP_IHR = re.compile(r"Ihre\s+(.+?)\s+Sendung", re.I)
 _DATUM = re.compile(r"\b(\d{2})\.(\d{2})\.(\d{4})")
 
+# Amazon nennt die Ankunft in „Zustellung: …“/„Ankunft …“-Zeilen. Echte Formate (05.12. gemessen):
+# Wochentag („Zustellung: Samstag“), relativ („Ankunft morgen“, „Zustellung heute 15:30–18:30“)
+# und Datumsbereiche mit Monatsname („Zustellung: 26. November - 27. November“).
+_AMZ_ANK = re.compile(r"(?:Zustellung|Ankunft)[:\s]+([^\n]{2,40})", re.I)
+_AMZ_MONAT = {"januar": 1, "februar": 2, "märz": 3, "april": 4, "mai": 5, "juni": 6,
+              "juli": 7, "august": 8, "september": 9, "oktober": 10, "november": 11, "dezember": 12}
+_AMZ_WOCHENTAG = {"montag": 0, "dienstag": 1, "mittwoch": 2, "donnerstag": 3,
+                  "freitag": 4, "samstag": 5, "sonntag": 6}
 
-def parse_mail(von: str, betreff: str, text: str) -> List[Dict[str, Any]]:
+
+def _amz_ankunft(text: str, zeit: Optional[float] = None) -> Optional[str]:
+    """Spätestes Ankunfts-Datum aus Zustell-/Ankunftszeilen → „dd.mm.yyyy“ oder None.
+
+    Wochentage/Relative rechnen vom Mail-Datum; bei Datumsbereichen zählt das ENDE (lieber
+    einen Tag zu spät als zu früh als zugestellt markieren).
+    """
+    basis = zeit if zeit is not None else time.time()
+    bester = None
+    for m in _AMZ_ANK.finditer(text or ""):
+        wert = m.group(1).strip().lower()
+        zet = None
+        for wort, tage in (("übermorgen", 2), ("morgen", 1), ("heute", 0)):
+            if wert.startswith(wort):
+                zet = basis + tage * 86400
+                break
+        if zet is None:
+            for tag_name, idx in _AMZ_WOCHENTAG.items():
+                if wert.startswith(tag_name):
+                    zet = basis + ((idx - time.localtime(basis).tm_wday) % 7) * 86400
+                    break
+        if zet is None:
+            daten = re.findall(r"(\d{1,2})\.\s*(" + "|".join(_AMZ_MONAT) + ")", wert)
+            if daten:
+                tag, monat = daten[-1]              # Ende des Bereichs
+                zet = time.mktime((time.localtime(basis).tm_year, _AMZ_MONAT[monat],
+                                   int(tag), 12, 0, 0, 0, 0, -1))
+        if zet is not None and (bester is None or zet > bester):
+            bester = zet
+    return time.strftime("%d.%m.%Y", time.localtime(bester)) if bester is not None else None
+
+
+def parse_mail(von: str, betreff: str, text: str, zeit: Optional[float] = None) -> List[Dict[str, Any]]:
     """Eine Mail → Liste von Events ({quelle, phase, bestellnr?, sendungsnummer?, …}).
 
     Unbekannte Absender → []. Retouren bekommen phase='retoure', On-Demand-Mails werden ignoriert.
+    `zeit` ist das Mail-Datum (Wochentags-/Relative-Angaben rechnen von dort).
     """
     betreff = (betreff or "").strip()
     if _AMZ_VON.search(von or ""):
@@ -91,7 +132,7 @@ def parse_mail(von: str, betreff: str, text: str) -> List[Dict[str, Any]]:
         return [{"quelle": "amazon", "phase": phase, "bestellnr": bestellnr.group(1),
                  "sendungsnummer": shipment.group(1) if shipment else None,
                  "artikel": (artikel.group(1).strip()[:120] if artikel else None),
-                 "eta": None, "detail": detail.group(1) if detail else None}]
+                 "eta": _amz_ankunft(text, zeit), "detail": detail.group(1) if detail else None}]
     if _DHL_VON.search(von or ""):
         phase = next((p for rx, p in _DHL_PHASE if rx.search(betreff)), "SKIP")
         if phase == "SKIP" or phase is None:
@@ -287,7 +328,8 @@ def lauf(db, force: bool = False) -> Dict[str, Any]:
         if con.execute("SELECT 1 FROM gescannt WHERE mail_id=?", (mail_id,)).fetchone():
             continue
         try:
-            events = parse_mail(msg.header("from") or "", msg.header("subject") or "", _textpart(msg))
+            events = parse_mail(msg.header("from") or "", msg.header("subject") or "", _textpart(msg),
+                                zeit=float(msg.date) if msg.date else None)
             for ev in events:
                 einreihen(con, ev, mail_id, msg.threadid, zeit=float(msg.date) if msg.date else jetzt)
         except Exception as e:  # eine kaputte Mail darf den Lauf nicht stoppen
@@ -350,26 +392,29 @@ def uebersicht(con: sqlite3.Connection, laeuft: bool = False) -> Dict[str, Any]:
     def zeile(s: sqlite3.Row) -> Dict[str, Any]:
         o = con.execute("SELECT hersteller, shop, bestellnr, artikel FROM orders WHERE id=?",
                         (s["order_id"],)).fetchone()
-        # ETA „heute“ altert: nur zeigen, wenn die ETA-Mail von heute ist.
-        eta = s["eta"]
-        eta_von_heute = bool(s["eta_zet"]) and time.strftime("%Y-%m-%d", time.localtime(s["eta_zet"])) == heute
-        if eta and not eta_von_heute:
-            eta = None
         status, status_text = s["status"], STATUS_TEXT.get(s["status"], s["status"])
+        eta = s["eta"]
+        try:
+            eta_tag = time.strftime("%Y-%m-%d", time.strptime(eta, "%d.%m.%Y")) if eta else None
+        except ValueError:
+            eta_tag = None
         if status == "zustellung-verkuendet":
             # Die Zustell-Ankündigung („In Zustellung“ / „Zustellung heute“) IST der Stichtag
             # (Joe 05.12.): am Ankündigungstag „Kommt heute“, ab dem FOLLOWENDEN Tag gilt die
             # Sendung als zugestellt — auch ohne Zustell-Mail (Amazon bestätigt nicht immer;
             # eine gestrige „kommt heute“-Mail heißt: das Paket ist da).
-            try:
-                eta_tag = time.strftime("%Y-%m-%d", time.strptime(s["eta"], "%d.%m.%Y")) if s["eta"] else None
-            except ValueError:
-                eta_tag = None
             ankündigung = eta_tag or time.strftime("%Y-%m-%d", time.localtime(s["status_zet"] or 0))
             if ankündigung > heute:
-                status_text = f"Kommt am {s['eta']}" if s["eta"] else "Kommt bald"
+                status_text = f"Kommt am {eta}" if eta else "Kommt bald"
             elif ankündigung < heute:
                 status, status_text, eta = "zugestellt", STATUS_TEXT["zugestellt"], None
+        elif status in ("bestellt", "versendet", "unterwegs") and eta_tag and eta_tag < heute:
+            # Stichtag auch für Bestellt/Versendet/Unterwegs (Joe 05.12.): Die Ankunft ist in der
+            # Mail („Zustellung: Samstag“) angekündigt und der Tag ist vorbei — ohne weitere Mail
+            # ist das Paket da. Das räumt Bestellungen mit fehlender „In Zustellung“-Mail ab.
+            status, status_text, eta = "zugestellt", STATUS_TEXT["zugestellt"], None
+        if eta and not eta_tag:
+            eta = None
         return {"sendungsnummer": s["sendungsnummer"], "order_id": s["order_id"],
                 "hersteller": o["hersteller"], "shop": o["shop"],
                 "artikel": s["artikel"] or o["artikel"], "bestellnr": o["bestellnr"],

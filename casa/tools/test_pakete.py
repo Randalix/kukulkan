@@ -69,7 +69,12 @@ mail(10, DHL_VON, "Ihre Ablageo-Shop            -B2C- Sendung liegt am gewünsch
      '<a href="https://nol.paket.dhl.de/x.html?piececode=JJD149990000000005742">Sendung verfolgen</a>')
 BESTELLNR2 = "302-7654321-1234567"
 mail(11, AMZ_VON, 'Versendet: „Betreff-Artikel Multi“',
-     f"Bestellnr.\n{BESTELLNR2}\n\n* Irrelvant-Artikel A\n* Irrelvant-B\n")
+     f"Bestellnr.\n{BESTELLNR2}\n\n* Irrelvant-Artikel A\n* Irrelvant-B\n\nAnkunft morgen\n")
+# Ankunftsdaten in Amazon-Mails: Datumsbereich mit Monatsname (Ende zählt) — liegt in der
+# Vergangenheit, muss also über die Stichtag-Regel als zugestellt gelten.
+BESTELLNR3 = "304-9876543-1111111"
+mail(12, AMZ_VON, 'Versendet: „Monats-Range“',
+     f"Bestellnr.\n{BESTELLNR3}\n\nZustellung: 26. November - 27. November\n")
 
 os.environ["NOTMUCH_CONFIG"] = str(tmp / "notmuch-config")
 (tmp / "notmuch-config").write_text(
@@ -171,6 +176,22 @@ ok(any(z["sendungsnummer"] == BESTELLNR for z in u["zugestellt"]), "zugestellt-A
 heute_eta = [a for a in u["aktive"] if a["sendungsnummer"] == "149990000000001"][0]
 ok(heute_eta["eta"] is not None, "ETA von heutiger Mail wird gezeigt")
 ok(heute_eta["mails"], "Quellmail-Traids in der Übersicht verlinkt")
+
+# ---- Ankunfts-Daten aus Amazon-Mails (Joe 05.12.): ETA parsen + Stichtag für Bestellt/Versendet ----
+_range = con.execute("SELECT * FROM sendungen WHERE sendungsnummer=?", (BESTELLNR3,)).fetchone()
+ok(_range and _range["eta"] == "27.11." + time.strftime("%Y"),
+   f"ETA aus „Zustellung: 26. November - 27. November“ = Ende des Bereichs (ist {_range and _range['eta']})")
+_morgen = con.execute("SELECT * FROM sendungen WHERE sendungsnummer=?", (BESTELLNR2,)).fetchone()
+_eta_heute = time.strftime("%d.%m.%Y", time.localtime())
+ok(_morgen and _morgen["eta"] == _eta_heute,
+   f"ETA aus „Ankunft morgen“ (Mail von gestern) = heute (ist {_morgen and _morgen['eta']})")
+umorgen = [a for a in u["aktive"] if a["sendungsnummer"] == BESTELLNR2]
+ok(umorgen and umorgen[0]["eta"] == _eta_heute,
+   "Ankunft heute bleibt aktiv und zeigt die ETA")
+ok(any(z["sendungsnummer"] == BESTELLNR3 for z in u["zugestellt"]),
+   "Vergangene Ankunft („26.–27. November“) → zugestellt (Stichtag auch für Versendet)")
+ok(all(a["sendungsnummer"] != BESTELLNR3 for a in u["aktive"]),
+   "Vergangene Ankunft nicht mehr in den aktiven Sendungen")
 
 # ---- Stichtag-Regel (Joe 05.12.): „Zustellung heute“ ist der Stichtag — ab morgen zugestellt ----
 con.execute("INSERT OR REPLACE INTO orders (id, hersteller, status) VALUES (90, 'dhl', 'zustellung-verkuendet')")
