@@ -62,6 +62,8 @@ _DHL_PHASE = [(re.compile(r"On Demand", re.I), None),
               (re.compile(r"fehlgeschlagen|abgeholt", re.I), "unterwegs"),
               (re.compile(r"ist unterwegs"), "unterwegs")]
 _DHL_NUMMER = re.compile(r"\b(\d{15})\b")
+_DHL_PIECECODE = re.compile(r"piececode=([A-Z]{0,4}\d{10,30})")
+_DHL_NR_KONTEXT = re.compile(r"Sendungsnummer\s*([A-Z]{0,4}\d{10,30})")
 _DHL_SHOP = re.compile(r"c/o\s+(.+?)(?:DHL\b|$)", re.I)
 _DATUM = re.compile(r"\b(\d{2})\.(\d{2})\.(\d{4})")
 
@@ -88,7 +90,7 @@ def parse_mail(von: str, betreff: str, text: str) -> List[Dict[str, Any]]:
         phase = next((p for rx, p in _DHL_PHASE if rx.search(betreff)), "SKIP")
         if phase == "SKIP" or phase is None:
             return []
-        nummern = list(dict.fromkeys(_DHL_NUMMER.findall(text or "")))
+        nummern = _dhl_sendungsnummern(text or "")
         if not nummern:
             return []
         shop = _DHL_SHOP.search(betreff)
@@ -100,6 +102,22 @@ def parse_mail(von: str, betreff: str, text: str) -> List[Dict[str, Any]]:
                  "bestellnr": bestellnr.group(1) if bestellnr else None,
                  "artikel": None, "detail": None}]
     return []
+
+
+def _dhl_sendungsnummern(text: str) -> List[str]:
+    """Sendungsnummern aus einem DHL-Text — echte Mails zeigen sie unterschiedlich:
+    im Link als piececode (JJD + 15-stellig +Suffix), im Sichttext als „Sendungsnummer <code>“
+    (Retouren: 12-stellig ohne Präfix) oder als nackte 15-stellige Zahl. Rückgabe: 15-stelliger
+    Kern, wo vorhanden, sonst der Code ohne Briefcode-Präfix.
+    """
+    codes = _DHL_PIECECODE.findall(text) or _DHL_NR_KONTEXT.findall(text)
+    if codes:
+        aus = []
+        for c in codes:
+            m = re.match(r"[A-Z]*(\d{15})", c)
+            aus.append(m.group(1) if m else re.sub(r"^[A-Z]+", "", c))
+        return list(dict.fromkeys(aus))
+    return _DHL_NUMMER.findall(text)
 
 
 # --- DB ---
@@ -282,10 +300,15 @@ def _textpart(msg) -> str:
     for part in em.walk():
         if part.get_content_type() == "text/plain":
             try:
-                return part.get_content()
+                t = part.get_content()
             except Exception:
                 payload = part.get_payload(decode=True) or b""
-                return payload.decode(part.get_content_charset() or "utf-8", "replace")
+                t = payload.decode(part.get_content_charset() or "utf-8", "replace")
+            # DHL schickt kaputte Mails: ihr „text/plain“ ist rohes HTML → schälen, sonst
+            # findet der Parser weder Sendungsnummer noch Datum.
+            if "</" in t and re.search(r"<(td|div|a|p|span)\b", t):
+                t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", t))
+            return t
     for part in em.walk():
         if part.get_content_type() == "text/html":
             try:

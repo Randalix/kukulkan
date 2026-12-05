@@ -50,16 +50,19 @@ mail(2, AMZ_VON, f'Versendet: „Test-Artikel XYZ“',
 mail(3, AMZ_VON, f'Geliefert: „Test-Artikel XYZ“',
      f"Dein Paket wurde zugestellt!\n\nDie Sendung wurde im Briefkasten zugestellt.\n\n"
      f"Bestellnr.\n{BESTELLNR}\n")
+# Reale DHL-Formate (06.12. an echten Mails gemessen): Nummer im Link als piececode
+# (JJD + 15-stellig + 3-stelliger Suffix), Retouren als 12-stelliger Code; ihr „text/plain“
+# ist oft rohes HTML — Fixture 4 ist deshalb absichtlich HTML-verseucht.
 mail(4, DHL_VON, "Ihre c/o Testshop GmbHDHL Paket DE Sendung ist unterwegs",
-     "Ihre Sendung ist unterwegs und wird Ihnen voraussichtlich am 07.12.2026 zugestellt.\n"
-     "Ihre Sendungsnummer\n149990000000001\n")
+     '<td>Ihre Sendung ist unterwegs und wird Ihnen voraussichtlich am 07.12.2026 zugestellt.</td>'
+     '<a href="https://nol.paket.dhl.de/x.html?piececode=JJD149990000000001742">Sendung verfolgen</a>')
 mail(5, DHL_VON, "Ihre c/o Testshop GmbHDHL Paket DE Sendung kommt heute",
      f"Ihre Sendung kommt heute, {time.strftime('%d.%m.%Y')}.\n"
-     "Ihre Sendungsnummer\n149990000000001\n", tage_zurueck=0)
+     "Sendungsnummer JJD149990000000001742\n", tage_zurueck=0)
 mail(6, '"DHL Paket" <no-reply@dhl.de>', "Digitaler Einlieferungsbeleg für Ihre Retoure an Testshop",
-     "Sie haben die Sendung eingeliefert.\nIhre Sendungsnummer\n149990000000002\n")
+     "Sie haben die Sendung eingeliefert.\nSendungsnummer 239260426598\n")
 mail(7, '"DHL EXPRESS" <ontimedelivery@dhl.de>', "DHL On Demand Delivery",
-     "Bitte liefern Sie Ihre Sendung um.\nIhre Sendungsnummer\n149990000000003\n")
+     "Bitte liefern Sie Ihre Sendung um.\nSendungsnummer JJD149990000000003742\n")
 mail(8, '"Werbung" <news@laden.example>', "50% Rabatt nur heute", "Kommerzielles Angebot ohne Status.")
 
 os.environ["NOTMUCH_CONFIG"] = str(tmp / "notmuch-config")
@@ -100,10 +103,16 @@ ok(sendung and sendung["status"] == "zugestellt", "Amazon-Sendung (Schlüssel Be
 ok(con.execute("SELECT COUNT(*) FROM sendungen WHERE order_id=?", (bestellung["id"],)).fetchone()[0] == 1,
    "Amazon: genau eine Sendung pro Bestellung (kein Splittern durch shipmentId)")
 
-dhl_order = con.execute("SELECT * FROM orders WHERE hersteller='dhl'").fetchone()
-ok(dhl_order and "Testshop" in (dhl_order["shop"] or ""), f"DHL-Order über Shop-Heuristik ({dhl_order['shop'] if dhl_order else None})")
+dhl_order = con.execute("SELECT * FROM orders WHERE hersteller='dhl' AND shop LIKE 'Testshop%'").fetchone()
+ok(dhl_order is not None, "DHL-Order über Shop-Heuristik (c/o aus Betreff)")
 dhl_s = con.execute("SELECT * FROM sendungen WHERE sendungsnummer='149990000000001'").fetchone()
 ok(dhl_s and dhl_s["status"] == "zustellung-verkuendet", "DHL-Sendung kommt heute (höhere Phase gewinnt)")
+# Parser-Fallbacks direkt (ohne DB): nackte 15-stellige Zahl, Retoure-Code ohne Präfix
+_nackt = pakete.parse_mail("a@dhl.de", "Ihre Sendung ist unterwegs", "Nr. 149990000000009")
+_retoure_code = pakete.parse_mail("a@dhl.de", "Einlieferungsbeleg", "Sendungsnummer 239260426599")
+ok(_nackt and _nackt[0]["sendungsnummer"] == "149990000000009"
+   and _retoure_code and _retoure_code[0]["sendungsnummer"] == "239260426599",
+   "Fallbacks: nackte 15-stellige Zahl + Retoure-Code")
 
 # ---- Waterline: ältere Phase darf Status nicht senken ----
 pakete.einreihen(con, {"quelle": "amazon", "phase": "versendet", "bestellnr": BESTELLNR,
@@ -113,10 +122,13 @@ ok(con.execute("SELECT status FROM sendungen WHERE sendungsnummer=?", (BESTELLNR
    "Spätmail (versendet) senkt zugestellt nicht")
 
 # ---- Retoure + On Demand ----
-retoure = con.execute("SELECT * FROM sendungen WHERE sendungsnummer='149990000000002'").fetchone()
+retoure = con.execute("SELECT * FROM sendungen WHERE sendungsnummer='239260426598'").fetchone()
 ok(retoure and retoure["status"] == "retoure", "Retoure als eigener Typ")
 ok(con.execute("SELECT 1 FROM sendungen WHERE sendungsnummer='149990000000003'").fetchone() is None,
    "On-Demand-Mail ignoriert (keine Sendung)")
+mail(9, DHL_VON, "Ihre c/o Testshop GmbHDHL Paket DE Sendung ist unterwegs",
+     "Ihre Sendung ist unterwegs.\nSendungsnummer JJD149990000000004742\n", tage_zurueck=0)
+subprocess.run(["notmuch", "new", "--quiet"], check=True)
 
 # ---- Inkrement: zweiter Lauf ohne Duplikate ----
 vorher = con.execute("SELECT COUNT(*) FROM events").fetchone()[0]
@@ -127,9 +139,6 @@ ok(r2["neu"] == 0 and vorher == nachher, f"zweiter Lauf ohne Duplikate (neu={r2[
 # ---- Shop-Heuristik: altes Fenster → neue Order ----
 con.execute("UPDATE orders SET angelegt=? WHERE hersteller='dhl'", (time.time() - 10 * 86400,))
 con.commit()
-mail(9, DHL_VON, "Ihre c/o Testshop GmbHDHL Paket DE Sendung ist unterwegs",
-     "Ihre Sendung ist unterwegs.\nIhre Sendungsnummer\n149990000000004\n", tage_zurueck=0)
-subprocess.run(["notmuch", "new", "--quiet"], check=True)
 pakete.lauf(db)
 ok(con.execute("SELECT COUNT(*) FROM orders WHERE hersteller='dhl'").fetchone()[0] == 2,
    "DHL >7 Tage: neue Order statt Zuordnung")
