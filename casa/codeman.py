@@ -39,7 +39,13 @@ NAME_OK = re.compile(r"^[\w .\-äöüÄÖÜß]{1,80}$")
 # Themen-Agent je App (Name aus der Taskbar → Codeman-Case mit dem Wiki-Ordner des Themas).
 # Der Assistent wählt ihn in dieser App vor; der Agent darf die Dateien seines Themas ändern.
 THEMEN = {"Rezepte": "Rezepte", "Training": "Training", "Garten": "Pflanzen", "Wiki": "wiki",
-          "Pflanzen": "LandingPage-Pflanzen"}
+          "Pflanzen": "LandingPage-Pflanzen",
+          "Maschinen": "Machines",
+          "Maschinen: Hufflepuff": "Hufflepuff",
+          "Maschinen: Albus": "Albus",
+          "Maschinen: Gringotts": "Gringotts",
+          "Maschinen: Hedwig": "Hedwig",
+          "Maschinen: Praxis-Rechner": "Praxis-Rechner"}
 
 _cases_cache: Dict[str, Any] = {"zeit": 0.0, "liste": []}
 
